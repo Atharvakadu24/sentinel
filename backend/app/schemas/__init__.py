@@ -1,5 +1,11 @@
 """Pydantic schemas for API request and response validation."""
 
+from app.schemas.ai import (
+    AIFileReviewResponse,
+    AIFindingClaim,
+    AIReviewSummaryResponse,
+    AIScannerTriageClaim,
+)
 from app.schemas.project import (
     ManualProjectCreateRequest,
     PaginatedProjectsResponse,
@@ -27,6 +33,10 @@ from app.schemas.scan import (
 from app.schemas.user import UserResponse
 
 __all__ = [
+    "AIFileReviewResponse",
+    "AIFindingClaim",
+    "AIReviewSummaryResponse",
+    "AIScannerTriageClaim",
     "FileSummaryItem",
     "ManualFileInput",
     "ManualProjectCreateRequest",
