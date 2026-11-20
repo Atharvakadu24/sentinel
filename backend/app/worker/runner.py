@@ -22,9 +22,15 @@ from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import get_settings
 from app.db.base import utc_now
-from app.db.models import Job, Scan
+from app.db.models import Job, Project, Scan
 from app.db.session import dispose_engine, get_session_factory, session_scope
 from app.domain.paths import normalize_and_validate_path
+from app.services.ai_provider import AIProvider
+from app.services.ai_review_service import (
+    AIReviewExecutionData,
+    execute_scan_ai_review,
+    persist_ai_review_record,
+)
 from app.services.finding_service import persist_scan_findings
 from app.services.github_client import (
     GitHubAppClient,
@@ -369,6 +375,7 @@ class JobWorker:
         *,
         worker_id: str | None = None,
         scanner: ScannerInterface | None = None,
+        ai_provider: AIProvider | None = None,
         poll_interval_sec: float | None = None,
         lease_duration_sec: int | None = None,
         heartbeat_interval_sec: float | None = None,
@@ -379,6 +386,7 @@ class JobWorker:
         self.session_factory = session_factory or get_session_factory()
         self.worker_id = worker_id or f"worker-{uuid.uuid4().hex[:12]}"
         self.scanner: ScannerInterface = scanner or DefaultScannerEngine()
+        self.ai_provider = ai_provider
         self._github_client_factory = github_client_factory
         settings = get_settings()
         self.poll_interval_sec = (
@@ -546,6 +554,8 @@ class JobWorker:
         raw_payload: Any = None
         job_type: str = ""
         initial_locked_until: datetime | None = None
+        scan_id: uuid.UUID | None = None
+        owner_user_id: uuid.UUID | None = None
 
         # Phase 1: Retrieve claimed job, validate state and ownership, extract payload
         with session_scope(self.session_factory) as session:
@@ -593,6 +603,17 @@ class JobWorker:
             job_type = job.type
             raw_payload = job.payload
             initial_locked_until = job.locked_until
+
+            if job.scan is not None:
+                scan_id = job.scan.id
+                if job.scan.project is not None:
+                    owner_user_id = job.scan.project.owner_user_id
+                elif job.scan.created_by_user_id is not None:
+                    owner_user_id = job.scan.created_by_user_id
+                elif job.scan.project_id is not None:
+                    proj = session.get(Project, job.scan.project_id)
+                    if proj is not None:
+                        owner_user_id = proj.owner_user_id
 
             if job_type == "github_pr_scan":
                 try:
@@ -680,6 +701,7 @@ class JobWorker:
         # Phase 2: Execute scanner completely outside any database session or connection
         # Scoped background heartbeat periodically renews the lease for long-running scans
         scan_result: ScanExecutionResult
+        ai_review_data: AIReviewExecutionData | None = None
         pr_files_summary: list[dict[str, Any]] | None = None
         scan_cancel_event = threading.Event()
         heartbeat = JobHeartbeat(
@@ -718,6 +740,42 @@ class JobWorker:
                         )
                     else:
                         scan_result = self.scanner.scan(effective_payload)
+
+                # AI Review Execution (Blueprint Section 11)
+                # Executed under JobHeartbeat without open database sessions
+                if scan_result.status in (ScanStatus.SUCCEEDED, ScanStatus.PARTIAL):
+                    ai_settings = get_settings()
+                    should_run_ai = (
+                        ai_settings.AI_ENABLED
+                        and (
+                            effective_payload is not None
+                            and getattr(effective_payload, "run_ai", True)
+                        )
+                        and scan_id is not None
+                        and owner_user_id is not None
+                        and not scan_cancel_event.is_set()
+                        and not self._stop_event.is_set()
+                    )
+                    if should_run_ai and effective_payload is not None:
+                        files_map = {
+                            f.path: f.content
+                            for f in effective_payload.files
+                            if f.scanned and f.content is not None
+                        }
+                        if files_map:
+                            merged_findings, ai_review_data = execute_scan_ai_review(
+                                session_factory=self.session_factory,
+                                scan_id=scan_id,
+                                owner_user_id=owner_user_id,
+                                files_map=files_map,
+                                scanner_findings=scan_result.findings or [],
+                                diff_map=None,
+                                settings=ai_settings,
+                                provider=self.ai_provider,
+                                cancel_event=scan_cancel_event,
+                                now=now,
+                            )
+                            scan_result.findings = merged_findings
         except Exception as exc:  # noqa: BLE001 - catch unexpected scanner crashes to fail job
             # If heartbeat failed to terminate cleanly or renewal is in-flight, fail closed without updating DB
             if heartbeat.is_alive or heartbeat.is_renewal_in_flight or not heartbeat.clean_shutdown:
@@ -803,6 +861,7 @@ class JobWorker:
                 scan_result=scan_result,
                 current_time=finished_time,
                 files_summary=pr_files_summary,
+                ai_review_data=ai_review_data,
             )
 
     def _build_pr_scan_input(
@@ -1091,6 +1150,7 @@ class JobWorker:
         scan_result: ScanExecutionResult,
         current_time: datetime,
         files_summary: list[dict[str, Any]] | None = None,
+        ai_review_data: AIReviewExecutionData | None = None,
     ) -> Job:
         """Route the structured scanner execution result to job and scan state."""
         bind = session.get_bind()
@@ -1165,7 +1225,18 @@ class JobWorker:
                     if files_summary is not None:
                         completed_job.scan.files_summary = files_summary
                     if scan_result.components is not None:
-                        completed_job.scan.components = scan_result.components
+                        completed_job.scan.components = dict(scan_result.components)
+                    if ai_review_data is not None:
+                        if completed_job.scan.components is None:
+                            completed_job.scan.components = {}
+                        completed_job.scan.components["ai_review"] = {
+                            "status": ai_review_data.status,
+                            "provider": ai_review_data.provider,
+                            "model": ai_review_data.model,
+                            "calls": ai_review_data.calls,
+                            "claims_valid": ai_review_data.claims_valid,
+                            "claims_rejected": ai_review_data.claims_rejected,
+                        }
 
                     # Reconcile counts:
                     # - If findings were persisted, use severity counts (merged with non-severity keys from scan_result.counts)
@@ -1193,6 +1264,13 @@ class JobWorker:
                             completed_job.scan.error_message = sanitize_failure_message(
                                 scan_result.error_message
                             )
+
+                if ai_review_data is not None:
+                    persist_ai_review_record(
+                        session=session,
+                        review_data=ai_review_data,
+                        now=current_time,
+                    )
 
                 # 4. Atomically commit finding rows, scan counts, and completion status
                 session.commit()
@@ -1332,8 +1410,6 @@ class JobWorker:
 
         logger.info("Worker %s stopped. Total jobs processed: %d", self.worker_id, processed_count)
         return processed_count
-
-
 
 
 def setup_signal_handlers(worker: JobWorker) -> None:
