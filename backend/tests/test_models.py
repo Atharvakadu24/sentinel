@@ -437,7 +437,9 @@ class TestScanFindingCheckConstraints:
         db_session.commit()
         return project
 
-    def test_scan_trigger_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_scan_trigger_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         # Invalid trigger value
         scan = Scan(project_id=setup_project.id, trigger="scheduled", trigger_key="k1")
         db_session.add(scan)
@@ -447,19 +449,27 @@ class TestScanFindingCheckConstraints:
 
         # Valid trigger values: 'manual', 'pull_request', 'rerun'
         for valid_trigger in ("manual", "pull_request", "rerun"):
-            s = Scan(project_id=setup_project.id, trigger=valid_trigger, trigger_key=f"k-{valid_trigger}")
+            s = Scan(
+                project_id=setup_project.id, trigger=valid_trigger, trigger_key=f"k-{valid_trigger}"
+            )
             db_session.add(s)
             db_session.commit()
             assert s.id is not None
 
-    def test_scan_status_check_constraint(self, db_session: Session, setup_project: Project) -> None:
-        scan = Scan(project_id=setup_project.id, trigger="manual", trigger_key="k-status", status="finished")
+    def test_scan_status_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
+        scan = Scan(
+            project_id=setup_project.id, trigger="manual", trigger_key="k-status", status="finished"
+        )
         db_session.add(scan)
         with pytest.raises(sa.exc.IntegrityError):
             db_session.commit()
         db_session.rollback()
 
-    def test_scan_head_sha_length_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_scan_head_sha_length_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         # Invalid length 39
         scan_short = Scan(
             project_id=setup_project.id,
@@ -495,7 +505,9 @@ class TestScanFindingCheckConstraints:
         db_session.commit()
         assert scan_valid.id is not None
 
-    def test_scan_report_status_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_scan_report_status_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         scan = Scan(
             project_id=setup_project.id,
             trigger="manual",
@@ -507,7 +519,9 @@ class TestScanFindingCheckConstraints:
             db_session.commit()
         db_session.rollback()
 
-    def test_finding_source_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_finding_source_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         finding = Finding(
             project_id=setup_project.id,
             fingerprint="c" * 64,
@@ -536,7 +550,9 @@ class TestScanFindingCheckConstraints:
             db_session.commit()
             assert f.id is not None
 
-    def test_finding_status_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_finding_status_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         finding = Finding(
             project_id=setup_project.id,
             fingerprint="d" * 64,
@@ -631,7 +647,9 @@ class TestScanFindingCheckConstraints:
             db_session.commit()
         db_session.rollback()
 
-    def test_finding_status_history_actor_type_check(self, db_session: Session, setup_project: Project) -> None:
+    def test_finding_status_history_actor_type_check(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         finding = Finding(
             project_id=setup_project.id,
             fingerprint="2" * 64,
@@ -655,14 +673,20 @@ class TestScanFindingCheckConstraints:
             db_session.commit()
         db_session.rollback()
 
-    def test_project_kind_check_constraint(self, db_session: Session, setup_project: Project) -> None:
-        p_bad = Project(owner_user_id=setup_project.owner_user_id, kind="bitbucket", name="repo-bad-kind")
+    def test_project_kind_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
+        p_bad = Project(
+            owner_user_id=setup_project.owner_user_id, kind="bitbucket", name="repo-bad-kind"
+        )
         db_session.add(p_bad)
         with pytest.raises(sa.exc.IntegrityError):
             db_session.commit()
         db_session.rollback()
 
-    def test_project_status_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_project_status_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         p_bad = Project(
             owner_user_id=setup_project.owner_user_id,
             kind="manual",
@@ -674,7 +698,9 @@ class TestScanFindingCheckConstraints:
             db_session.commit()
         db_session.rollback()
 
-    def test_project_github_fields_check_constraint(self, db_session: Session, setup_project: Project) -> None:
+    def test_project_github_fields_check_constraint(
+        self, db_session: Session, setup_project: Project
+    ) -> None:
         # kind='github' requires both installation_id and github_repo_id
         p_github_missing = Project(
             owner_user_id=setup_project.owner_user_id,
@@ -689,12 +715,13 @@ class TestScanFindingCheckConstraints:
         db_session.rollback()
 
 
-
 class TestFindingStatusHistoryImmutability:
     """Enforce Blueprint Section 8.1 invariant: finding_status_history is an append-only audit trail."""
 
     @pytest.fixture
-    def setup_finding_with_history(self, db_session: Session) -> tuple[Finding, FindingStatusHistory]:
+    def setup_finding_with_history(
+        self, db_session: Session
+    ) -> tuple[Finding, FindingStatusHistory]:
         user = User(github_user_id=300, github_login="dev300")
         db_session.add(user)
         db_session.commit()
@@ -732,7 +759,9 @@ class TestFindingStatusHistoryImmutability:
     ) -> None:
         _, history = setup_finding_with_history
         history.reason = "Modified reason"
-        with pytest.raises(sa.exc.InvalidRequestError, match="append-only audit log and cannot be updated"):
+        with pytest.raises(
+            sa.exc.InvalidRequestError, match="append-only audit log and cannot be updated"
+        ):
             db_session.commit()
         db_session.rollback()
 
@@ -741,7 +770,9 @@ class TestFindingStatusHistoryImmutability:
     ) -> None:
         _, history = setup_finding_with_history
         db_session.delete(history)
-        with pytest.raises(sa.exc.InvalidRequestError, match="append-only audit log and cannot be deleted directly"):
+        with pytest.raises(
+            sa.exc.InvalidRequestError, match="append-only audit log and cannot be deleted directly"
+        ):
             db_session.commit()
         db_session.rollback()
 

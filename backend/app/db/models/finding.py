@@ -98,9 +98,7 @@ class Finding(Base, UUIDPrimaryKeyMixin):
     project: Mapped[Project] = relationship(back_populates="findings")
     first_seen_scan: Mapped[Scan | None] = relationship(foreign_keys=[first_seen_scan_id])
     last_seen_scan: Mapped[Scan | None] = relationship(foreign_keys=[last_seen_scan_id])
-    status_updated_by_user: Mapped[User | None] = relationship(
-        foreign_keys=[status_updated_by]
-    )
+    status_updated_by_user: Mapped[User | None] = relationship(foreign_keys=[status_updated_by])
     scan_findings: Mapped[list[ScanFinding]] = relationship(
         back_populates="finding", cascade="all, delete-orphan", passive_deletes=True
     )

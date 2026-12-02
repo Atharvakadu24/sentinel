@@ -219,7 +219,9 @@ class TestCanonicalFindingModel:
             )
 
         # AI finding with high confidence must be rejected
-        with pytest.raises(ValidationError, match="AI-only findings are capped at medium confidence"):
+        with pytest.raises(
+            ValidationError, match="AI-only findings are capped at medium confidence"
+        ):
             CanonicalFinding(
                 rule_id="ai.injection",
                 source=FindingSource.AI,
@@ -257,7 +259,9 @@ class TestCanonicalFindingModel:
             )
 
     def test_gitleaks_finding_must_be_hardcoded_secret_category(self) -> None:
-        with pytest.raises(ValidationError, match="Gitleaks findings must have category hardcoded_secret"):
+        with pytest.raises(
+            ValidationError, match="Gitleaks findings must have category hardcoded_secret"
+        ):
             CanonicalFinding(
                 rule_id="gitleaks.token",
                 source=FindingSource.GITLEAKS,
@@ -512,7 +516,9 @@ class TestCanonicalFindingModel:
         assert "ghp_" not in str(exc_info_pat.value)
 
         # Private key block under benign key 'description'
-        fake_private_key = "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakekeycontent\n-----END RSA PRIVATE KEY-----"
+        fake_private_key = (
+            "-----BEGIN RSA PRIVATE KEY-----\nMIIEfakekeycontent\n-----END RSA PRIVATE KEY-----"
+        )
         with pytest.raises(
             ValidationError, match="apparent secret material matching prohibited pattern"
         ) as exc_info_pk:
@@ -539,7 +545,9 @@ class TestCanonicalFindingModel:
         self, sample_secret_value: str, sample_fingerprint_key: str
     ) -> None:
         """create_canonical must reject raw metadata containing the secret value even under an innocent key."""
-        with pytest.raises(ValueError, match="Raw secret value cannot appear in raw metadata") as exc_info:
+        with pytest.raises(
+            ValueError, match="Raw secret value cannot appear in raw metadata"
+        ) as exc_info:
             CanonicalFinding.create_canonical(
                 rule_id="token-rule",
                 source=FindingSource.GITLEAKS,
@@ -565,7 +573,9 @@ class TestCanonicalFindingModel:
         self, sample_secret_value: str, sample_fingerprint_key: str
     ) -> None:
         unredacted_snippet = f"API_KEY = '{sample_secret_value}'"
-        with pytest.raises(ValueError, match="cannot appear unredacted in finding snippet") as exc_info:
+        with pytest.raises(
+            ValueError, match="cannot appear unredacted in finding snippet"
+        ) as exc_info:
             CanonicalFinding.create_canonical(
                 rule_id="token-rule",
                 source=FindingSource.GITLEAKS,

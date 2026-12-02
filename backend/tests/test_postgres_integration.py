@@ -891,9 +891,7 @@ class TestPostgresLockOrderingAndConcurrency:
             try:
                 with session_scope(pg_session_factory) as session_b:
                     session_b.execute(sa.text("SET lock_timeout = '4000ms'"))
-                    backend_pid.append(
-                        session_b.scalar(sa.text("SELECT pg_backend_pid()"))
-                    )
+                    backend_pid.append(session_b.scalar(sa.text("SELECT pg_backend_pid()")))
                     backend_pid_ready.set()
 
                     s2, j2 = create_github_pr_scan(
@@ -930,14 +928,10 @@ class TestPostgresLockOrderingAndConcurrency:
                 timeout_sec=3.0,
             )
             assert blocked, "Thread B did not block on the expected Job lock"
-            assert not thread_done.is_set(), (
-                "Thread B should be blocked waiting for Job lock"
-            )
+            assert not thread_done.is_set(), "Thread B should be blocked waiting for Job lock"
 
             scan_locked = session_a.scalar(
-                sa.select(Scan)
-                .where(Scan.id == scan_1_id)
-                .with_for_update(nowait=True)
+                sa.select(Scan).where(Scan.id == scan_1_id).with_for_update(nowait=True)
             )
             assert scan_locked is not None, (
                 "Scan must not be locked by Thread B before its Job lock"
@@ -1021,9 +1015,7 @@ class TestPostgresLockOrderingAndConcurrency:
             try:
                 with session_scope(pg_session_factory) as session_b:
                     session_b.execute(sa.text("SET lock_timeout = '4000ms'"))
-                    backend_pid.append(
-                        session_b.scalar(sa.text("SELECT pg_backend_pid()"))
-                    )
+                    backend_pid.append(session_b.scalar(sa.text("SELECT pg_backend_pid()")))
                     backend_pid_ready.set()
 
                     runner._handle_scan_result(
@@ -1054,18 +1046,12 @@ class TestPostgresLockOrderingAndConcurrency:
                 timeout_sec=3.0,
             )
             assert blocked, "Worker thread did not block on the expected Job lock"
-            assert not thread_done.is_set(), (
-                "Worker thread should be blocked waiting for Job lock"
-            )
+            assert not thread_done.is_set(), "Worker thread should be blocked waiting for Job lock"
 
             scan_locked = session_a.scalar(
-                sa.select(Scan)
-                .where(Scan.id == scan_1_id)
-                .with_for_update(nowait=True)
+                sa.select(Scan).where(Scan.id == scan_1_id).with_for_update(nowait=True)
             )
-            assert scan_locked is not None, (
-                "Scan must not be locked by worker before its Job lock"
-            )
+            assert scan_locked is not None, "Scan must not be locked by worker before its Job lock"
 
         finally:
             session_a.rollback()
@@ -1194,9 +1180,7 @@ class TestPostgresLockOrderingAndConcurrency:
             t1.start()
             t2.start()
 
-            assert supersede_ready.wait(timeout=5.0), (
-                "Supersession did not reach its transaction"
-            )
+            assert supersede_ready.wait(timeout=5.0), "Supersession did not reach its transaction"
             assert worker_started.wait(timeout=5.0), (
                 "Worker did not start while supersession was in progress"
             )

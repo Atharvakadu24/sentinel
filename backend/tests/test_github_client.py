@@ -1322,7 +1322,9 @@ def test_github_oauth_client_from_oauth_settings_without_app_key_and_redirect_ov
         assert (
             oauth_client.exchange_oauth_code("code-explicit-none", redirect_uri=None) == oauth_tok
         )
-        assert oauth_client.exchange_oauth_code("code-explicit-none", redirect_uri=None) == oauth_tok
+        assert (
+            oauth_client.exchange_oauth_code("code-explicit-none", redirect_uri=None) == oauth_tok
+        )
         assert oauth_client.get_oauth_user(oauth_tok) == GitHubOAuthUser(
             id=707,
             login="carol",

@@ -230,7 +230,11 @@ class TestFingerprintGeneration:
             rule_id="ruleA", source="semgrep", file_path="app/other.py", anchor=anchor, occ=0
         )
         diff_anchor = compute_finding_fingerprint(
-            rule_id="ruleA", source="semgrep", file_path="app/main.py", anchor="fedcba9876543210", occ=0
+            rule_id="ruleA",
+            source="semgrep",
+            file_path="app/main.py",
+            anchor="fedcba9876543210",
+            occ=0,
         )
         diff_occ = compute_finding_fingerprint(
             rule_id="ruleA", source="semgrep", file_path="app/main.py", anchor=anchor, occ=1
@@ -292,7 +296,9 @@ class TestFingerprintGeneration:
         line_fn = lambda x: int(str(x["line"]))
 
         # Scan 1: Single finding at line 50
-        scan_1 = [{"id": "inst_1", "rule": "r", "path": "a.py", "anchor": "1234567890abcdef", "line": 50}]
+        scan_1 = [
+            {"id": "inst_1", "rule": "r", "path": "a.py", "anchor": "1234567890abcdef", "line": 50}
+        ]
         assigned_1 = assign_occurrence_indices(scan_1, key_func=key_fn, line_func=line_fn)
         assert assigned_1[0][1] == 0
 

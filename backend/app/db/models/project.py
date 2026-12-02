@@ -104,16 +104,12 @@ class Project(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         sa.Text, nullable=False, default="active", server_default="active"
     )
     settings: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
-    deleted_at: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True
-    )
+    deleted_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
 
     # Relationships
     owner_user: Mapped[User] = relationship(back_populates="projects")
     installation: Mapped[GitHubInstallation | None] = relationship(back_populates="projects")
-    scans: Mapped[list[Scan]] = relationship(
-        back_populates="project", cascade="all, delete-orphan"
-    )
+    scans: Mapped[list[Scan]] = relationship(back_populates="project", cascade="all, delete-orphan")
     findings: Mapped[list[Finding]] = relationship(
         back_populates="project", cascade="all, delete-orphan"
     )

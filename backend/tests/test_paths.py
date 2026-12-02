@@ -15,7 +15,9 @@ class TestPathNormalization:
     def test_valid_simple_path(self) -> None:
         assert normalize_and_validate_path("main.py") == "main.py"
         assert normalize_and_validate_path("app/core/config.py") == "app/core/config.py"
-        assert normalize_and_validate_path("src/components/Button.tsx") == "src/components/Button.tsx"
+        assert (
+            normalize_and_validate_path("src/components/Button.tsx") == "src/components/Button.tsx"
+        )
 
     def test_unicode_nfc_normalization(self) -> None:
         # e + acute accent (NFD) normalized to single character é (NFC)

@@ -43,12 +43,28 @@ class GitHubInstallationResponse(BaseModel):
 
     @classmethod
     def from_orm_model(cls, installation: GitHubInstallation) -> GitHubInstallationResponse:
+        if installation.account_type == "User":
+            account_type: Literal["User", "Organization"] = "User"
+        elif installation.account_type == "Organization":
+            account_type = "Organization"
+        else:
+            raise ValueError(f"Invalid GitHub account_type: {installation.account_type!r}")
+
+        if installation.status == "active":
+            inst_status: Literal["active", "suspended", "deleted"] = "active"
+        elif installation.status == "suspended":
+            inst_status = "suspended"
+        elif installation.status == "deleted":
+            inst_status = "deleted"
+        else:
+            raise ValueError(f"Invalid GitHub installation status: {installation.status!r}")
+
         return cls(
             id=installation.id,
             installation_id=installation.installation_id,
             account_login=installation.account_login,
-            account_type=installation.account_type,
-            status=installation.status,
+            account_type=account_type,
+            status=inst_status,
             permissions=installation.permissions,
             created_at=installation.created_at,
             updated_at=installation.updated_at,

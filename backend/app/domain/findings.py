@@ -397,7 +397,9 @@ class CanonicalFinding(BaseModel):
             elif code_anchor is not None:
                 anchor = code_anchor
             else:
-                raise ValueError("Either secret_value or code_anchor is required for secret finding")
+                raise ValueError(
+                    "Either secret_value or code_anchor is required for secret finding"
+                )
         else:
             if code_anchor is not None:
                 anchor = code_anchor

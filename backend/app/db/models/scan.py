@@ -96,12 +96,8 @@ class Scan(Base, UUIDPrimaryKeyMixin):
         default=utc_now,
         server_default=sa.func.now(),
     )
-    started_at: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True
-    )
-    finished_at: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True
-    )
+    started_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
+    finished_at: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     duration_ms: Mapped[int | None] = mapped_column(sa.Integer, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
@@ -113,9 +109,7 @@ class Scan(Base, UUIDPrimaryKeyMixin):
     # Relationships
     project: Mapped[Project] = relationship(back_populates="scans")
     created_by_user: Mapped[User | None] = relationship(foreign_keys=[created_by_user_id])
-    rerun_scan: Mapped[Scan | None] = relationship(
-        remote_side="Scan.id", foreign_keys=[rerun_of]
-    )
+    rerun_scan: Mapped[Scan | None] = relationship(remote_side="Scan.id", foreign_keys=[rerun_of])
     job: Mapped[Job | None] = relationship(
         back_populates="scan", uselist=False, cascade="all, delete-orphan", passive_deletes=True
     )
@@ -151,9 +145,7 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     status: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="queued", server_default="queued"
     )
-    attempts: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=0, server_default="0"
-    )
+    attempts: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
     max_attempts: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=3, server_default="3"
     )
@@ -164,9 +156,7 @@ class Job(Base, UUIDPrimaryKeyMixin, TimestampMixin):
         server_default=sa.func.now(),
     )
     locked_by: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
-    locked_until: Mapped[datetime | None] = mapped_column(
-        sa.DateTime(timezone=True), nullable=True
-    )
+    locked_until: Mapped[datetime | None] = mapped_column(sa.DateTime(timezone=True), nullable=True)
     payload: Mapped[dict[str, Any] | list[Any] | None] = mapped_column(JSONType, nullable=True)
     last_error: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
 

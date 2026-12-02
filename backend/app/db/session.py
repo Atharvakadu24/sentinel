@@ -55,9 +55,7 @@ def _create_engine_instance(
             kwargs["poolclass"] = StaticPool
     else:
         kwargs["pool_size"] = settings.DB_POOL_SIZE if pool_size is None else pool_size
-        kwargs["max_overflow"] = (
-            settings.DB_MAX_OVERFLOW if max_overflow is None else max_overflow
-        )
+        kwargs["max_overflow"] = settings.DB_MAX_OVERFLOW if max_overflow is None else max_overflow
         kwargs["pool_pre_ping"] = True
 
     return create_engine(target_url, **kwargs)
@@ -78,12 +76,7 @@ def get_engine(
     """
     global _global_engine
 
-    if (
-        database_url is None
-        and echo is None
-        and pool_size is None
-        and max_overflow is None
-    ):
+    if database_url is None and echo is None and pool_size is None and max_overflow is None:
         if _global_engine is None:
             with _engine_lock:
                 if _global_engine is None:

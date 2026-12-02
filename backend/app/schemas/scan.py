@@ -207,8 +207,8 @@ class ScanDetailResponse(BaseModel):
         return cls(
             id=scan.id,
             project_id=scan.project_id,
-            trigger=scan.trigger,
-            status=scan.status,
+            trigger=ScanTrigger(scan.trigger),
+            status=ScanStatus(scan.status),
             pr=pr_detail,
             components=scan.components,
             files_summary=files_summary_items,
@@ -285,8 +285,8 @@ class ScanListItem(BaseModel):
         return cls(
             id=scan.id,
             project_id=scan.project_id,
-            trigger=scan.trigger,
-            status=scan.status,
+            trigger=ScanTrigger(scan.trigger),
+            status=ScanStatus(scan.status),
             pr=pr_detail,
             counts=scan.counts,
             report_status=scan.report_status,

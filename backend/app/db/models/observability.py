@@ -61,9 +61,7 @@ class AIReview(Base, UUIDPrimaryKeyMixin):
     """Cost tracking, quota accounting, and validation metrics per scan (Section 8.1 & 11)."""
 
     __tablename__ = "ai_reviews"
-    __table_args__ = (
-        sa.Index("ix_ai_reviews_owner_created", "owner_user_id", "created_at"),
-    )
+    __table_args__ = (sa.Index("ix_ai_reviews_owner_created", "owner_user_id", "created_at"),)
 
     scan_id: Mapped[uuid.UUID] = mapped_column(
         sa.Uuid(as_uuid=True),
@@ -80,12 +78,8 @@ class AIReview(Base, UUIDPrimaryKeyMixin):
     provider: Mapped[str] = mapped_column(sa.Text, nullable=False)
     model: Mapped[str] = mapped_column(sa.Text, nullable=False)
     prompt_version: Mapped[str] = mapped_column(sa.Text, nullable=False)
-    calls: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=0, server_default="0"
-    )
-    retries: Mapped[int] = mapped_column(
-        sa.Integer, nullable=False, default=0, server_default="0"
-    )
+    calls: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
+    retries: Mapped[int] = mapped_column(sa.Integer, nullable=False, default=0, server_default="0")
     input_tokens: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
@@ -95,9 +89,7 @@ class AIReview(Base, UUIDPrimaryKeyMixin):
     latency_ms: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
-    est_cost_usd: Mapped[Decimal | None] = mapped_column(
-        sa.Numeric(10, 6), nullable=True
-    )
+    est_cost_usd: Mapped[Decimal | None] = mapped_column(sa.Numeric(10, 6), nullable=True)
     claims_total: Mapped[int] = mapped_column(
         sa.Integer, nullable=False, default=0, server_default="0"
     )
