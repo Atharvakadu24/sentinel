@@ -17,6 +17,7 @@ import os
 import re
 import stat
 import tempfile
+import threading
 import tomllib
 from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
@@ -43,6 +44,13 @@ from app.domain.fingerprint import (
     compute_finding_fingerprint,
     compute_secret_anchor,
     validate_fingerprint_key,
+)
+from app.worker.container_runner import (
+    CONTAINER_GITLEAKS_CONFIG_PATH,
+    CONTAINER_OUT_PATH,
+    CONTAINER_SRC_PATH,
+    ContainerMount,
+    DockerScannerRunner,
 )
 from app.worker.scanner import (
     ScanExecutionResult,
@@ -1369,19 +1377,29 @@ def _resolve_configured_config_path(explicit_config_path: str | Path | None) -> 
     return raw_cfg
 
 
-def _write_materialized_config_file(config_path: Path, config_bytes: bytes) -> None:
+def _write_materialized_config_file(
+    config_path: Path,
+    config_bytes: bytes,
+    *,
+    container_readable: bool = False,
+) -> None:
     """Materialize pre-validated TOML bytes into an isolated regular file with O_NOFOLLOW."""
+    file_mode = (
+        (stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+        if container_readable
+        else (stat.S_IRUSR | stat.S_IWUSR)
+    )
     o_nofollow = getattr(os, "O_NOFOLLOW", 0)
     o_binary = getattr(os, "O_BINARY", 0)
     open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | o_nofollow | o_binary
-    fd = os.open(config_path, open_flags, stat.S_IRUSR | stat.S_IWUSR)
+    fd = os.open(config_path, open_flags, file_mode)
     try:
         fst = os.fstat(fd)
         if not stat.S_ISREG(fst.st_mode):
             raise GitleaksError("Materialized config target is not a regular file")
         if hasattr(os, "fchmod"):
             try:
-                os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+                os.fchmod(fd, file_mode)
             except (OSError, NotImplementedError):
                 pass
         with os.fdopen(fd, "wb") as handle:
@@ -1414,6 +1432,7 @@ class GitleaksScannerAdapter(ScannerInterface):
         max_output_bytes: int = 10 * 1024 * 1024,
         fingerprint_key: str | bytes | None = None,
         runner: Callable[..., CommandResult] = run_command_bounded,
+        container_runner: DockerScannerRunner | None = None,
         workspace_base_dir: str | Path | None = None,
     ) -> None:
         """Initialize the Gitleaks adapter.
@@ -1437,6 +1456,7 @@ class GitleaksScannerAdapter(ScannerInterface):
         self.timeout_sec = timeout_sec if timeout_sec is not None else settings.GITLEAKS_TIMEOUT_SEC
         self.max_output_bytes = max_output_bytes
         self.runner = runner
+        self.container_runner = container_runner
         self.workspace_base_dir = workspace_base_dir
 
         if fingerprint_key is not None:
@@ -1452,6 +1472,7 @@ class GitleaksScannerAdapter(ScannerInterface):
         payload: ScanJobPayload,
         *,
         workspace: StagedWorkspace | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> ScanExecutionResult:
         """Execute Gitleaks analysis over submitted files and return structured results."""
         # 1. Check for scannable files
@@ -1507,18 +1528,23 @@ class GitleaksScannerAdapter(ScannerInterface):
                 components={"gitleaks": "failed"},
             )
 
-        # 4. Resolve executable path
-        resolved_exec = _resolve_executable(self.executable_path)
-        if resolved_exec is None:
-            if self.runner is run_command_bounded:
-                return ScanExecutionResult(
-                    status=ScanStatus.FAILED,
-                    error_code="GITLEAKS_BINARY_NOT_FOUND",
-                    error_message="Gitleaks executable not found",
-                    retryable=False,
-                    components={"gitleaks": "failed"},
-                )
-            resolved_exec = self.executable_path
+        # 4. Resolve executable path (skipped when executing inside Docker container)
+        if self.container_runner is not None:
+            resolved_exec = "gitleaks"
+        else:
+            resolved_exec_opt = _resolve_executable(self.executable_path)
+            if resolved_exec_opt is None:
+                if self.runner is run_command_bounded:
+                    return ScanExecutionResult(
+                        status=ScanStatus.FAILED,
+                        error_code="GITLEAKS_BINARY_NOT_FOUND",
+                        error_message="Gitleaks executable not found",
+                        retryable=False,
+                        components={"gitleaks": "failed"},
+                    )
+                resolved_exec = self.executable_path
+            else:
+                resolved_exec = resolved_exec_opt
 
         # 5. Execute analysis using validated shared workspace or ephemeral StagedWorkspace
         if workspace is not None:
@@ -1557,6 +1583,7 @@ class GitleaksScannerAdapter(ScannerInterface):
                     executable=resolved_exec,
                     key_bytes=validated_key,
                     config_bytes=validated_config_bytes,
+                    cancel_event=cancel_event,
                 )
             except Exception as exc:  # noqa: BLE001
                 logger.error(
@@ -1576,6 +1603,7 @@ class GitleaksScannerAdapter(ScannerInterface):
                 payload.files,
                 base_dir=self.workspace_base_dir,
                 exclude_filenames=_UNTRUSTED_REPO_CONTROL_FILENAMES,
+                container_readable=(self.container_runner is not None),
             ) as owned_workspace:
                 if not owned_workspace.staged_files:
                     return ScanExecutionResult(
@@ -1597,6 +1625,7 @@ class GitleaksScannerAdapter(ScannerInterface):
                     executable=resolved_exec,
                     key_bytes=validated_key,
                     config_bytes=validated_config_bytes,
+                    cancel_event=cancel_event,
                 )
         except StagingCleanupError as exc:
             logger.error(
@@ -1631,39 +1660,90 @@ class GitleaksScannerAdapter(ScannerInterface):
         executable: str,
         key_bytes: bytes,
         config_bytes: bytes,
+        cancel_event: threading.Event | None = None,
     ) -> ScanExecutionResult:
-        """Run Gitleaks bounded subprocess with isolated materialized config and normalize output."""
-        report_file = workspace.path / "gitleaks-report.json"
+        """Run Gitleaks bounded subprocess (or isolated container) and normalize output."""
+        use_container = self.container_runner is not None
+        out_dir = workspace.create_out_dir() if use_container else workspace.path
+        report_file = out_dir / "gitleaks-report.json"
         materialized_config_file = workspace.path / "gitleaks-config.toml"
-        _write_materialized_config_file(materialized_config_file, config_bytes)
-
-        # Assumption (unverified locally without a pinned Gitleaks binary): explicit
-        # '--config <materialized_config_file>' together with '[extend] useDefault = true'
-        # loads built-in Gitleaks rules while staged '.gitleaks.toml'/'.gitleaksignore' are excluded.
-        cmd = [
-            executable,
-            "detect",
-            "--source",
-            str(workspace.source_dir),
-            "--report-format",
-            "json",
-            "--report-path",
-            str(report_file),
-            "--config",
-            str(materialized_config_file),
-            "--no-git",
-            "--exit-code",
-            "1",
-        ]
+        _write_materialized_config_file(
+            materialized_config_file,
+            config_bytes,
+            container_readable=use_container,
+        )
 
         try:
-            cmd_result = self.runner(
-                args=cmd,
-                cwd=workspace.path,
-                timeout_sec=self.timeout_sec,
-                max_output_bytes=self.max_output_bytes,
-                check=False,
-            )
+            if self.container_runner is not None:
+                src_mount = ContainerMount(
+                    host_path=workspace.source_dir,
+                    container_path=CONTAINER_SRC_PATH,
+                    read_only=True,
+                )
+                cfg_mount = ContainerMount(
+                    host_path=materialized_config_file,
+                    container_path=CONTAINER_GITLEAKS_CONFIG_PATH,
+                    read_only=True,
+                )
+                out_mount = ContainerMount(
+                    host_path=out_dir,
+                    container_path=CONTAINER_OUT_PATH,
+                    read_only=False,
+                )
+                container_cmd = [
+                    "gitleaks",
+                    "detect",
+                    "--source",
+                    CONTAINER_SRC_PATH,
+                    "--report-format",
+                    "json",
+                    "--report-path",
+                    f"{CONTAINER_OUT_PATH}/gitleaks-report.json",
+                    "--config",
+                    CONTAINER_GITLEAKS_CONFIG_PATH,
+                    "--no-git",
+                    "--exit-code",
+                    "1",
+                ]
+                cmd_result = self.container_runner.run(
+                    container_args=container_cmd,
+                    mounts=(src_mount, cfg_mount, out_mount),
+                    cwd=workspace.path,
+                    timeout_sec=self.timeout_sec,
+                    max_output_bytes=self.max_output_bytes,
+                    cancel_event=cancel_event,
+                )
+                if cancel_event is not None and cancel_event.is_set():
+                    return ScanExecutionResult(
+                        status=ScanStatus.FAILED,
+                        error_code="SCAN_CANCELED",
+                        error_message="Gitleaks scan canceled",
+                        retryable=False,
+                        components={"gitleaks": "canceled"},
+                    )
+            else:
+                cmd = [
+                    executable,
+                    "detect",
+                    "--source",
+                    str(workspace.source_dir),
+                    "--report-format",
+                    "json",
+                    "--report-path",
+                    str(report_file),
+                    "--config",
+                    str(materialized_config_file),
+                    "--no-git",
+                    "--exit-code",
+                    "1",
+                ]
+                cmd_result = self.runner(
+                    args=cmd,
+                    cwd=workspace.path,
+                    timeout_sec=self.timeout_sec,
+                    max_output_bytes=self.max_output_bytes,
+                    check=False,
+                )
 
             return self._interpret_command_result(
                 cmd_result=cmd_result,

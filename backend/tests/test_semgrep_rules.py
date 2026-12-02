@@ -201,9 +201,12 @@ class TestSemgrepFixtures:
             assert pos_proc.returncode in (0, 1), pos_proc.stderr
             pos_data = json.loads(pos_proc.stdout)
             found_ids = {item["check_id"] for item in pos_data["results"]}
-            assert expected_ids.issubset(found_ids), (
-                f"Missing expected rules on positive.{ext}: {expected_ids - found_ids}"
-            )
+            missing = {
+                rule_id
+                for rule_id in expected_ids
+                if not any(fid == rule_id or fid.endswith(f".{rule_id}") for fid in found_ids)
+            }
+            assert not missing, f"Missing expected rules on positive.{ext}: {missing}"
 
             neg_proc = subprocess.run(
                 [

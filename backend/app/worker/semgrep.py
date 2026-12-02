@@ -11,6 +11,7 @@ import json
 import logging
 import re
 import shutil
+import threading
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -34,6 +35,12 @@ from app.domain.fingerprint import (
     assign_occurrence_indices,
     compute_code_anchor,
     compute_finding_fingerprint,
+)
+from app.worker.container_runner import (
+    CONTAINER_RULES_PATH,
+    CONTAINER_SRC_PATH,
+    ContainerMount,
+    DockerScannerRunner,
 )
 from app.worker.scanner import (
     ScanExecutionResult,
@@ -382,6 +389,7 @@ class SemgrepScannerAdapter(ScannerInterface):
         timeout_sec: int | None = None,
         max_output_bytes: int = 10 * 1024 * 1024,
         runner: Callable[..., CommandResult] = run_command_bounded,
+        container_runner: DockerScannerRunner | None = None,
         workspace_base_dir: str | Path | None = None,
     ) -> None:
         """Initialize the Semgrep adapter.
@@ -400,6 +408,7 @@ class SemgrepScannerAdapter(ScannerInterface):
         self.timeout_sec = timeout_sec if timeout_sec is not None else settings.SEMGREP_TIMEOUT_SEC
         self.max_output_bytes = max_output_bytes
         self.runner = runner
+        self.container_runner = container_runner
         self.workspace_base_dir = workspace_base_dir
 
     def scan(
@@ -407,6 +416,7 @@ class SemgrepScannerAdapter(ScannerInterface):
         payload: ScanJobPayload,
         *,
         workspace: StagedWorkspace | None = None,
+        cancel_event: threading.Event | None = None,
     ) -> ScanExecutionResult:
         """Execute Semgrep analysis over submitted files and return structured results."""
         # 1. Check for scannable files
@@ -436,22 +446,29 @@ class SemgrepScannerAdapter(ScannerInterface):
                 components={"semgrep": "failed"},
             )
 
-        # 3. Resolve executable path
-        resolved_exec = _resolve_executable(self.executable_path)
-        if resolved_exec is None:
-            if self.runner is run_command_bounded:
-                return ScanExecutionResult(
-                    status=ScanStatus.FAILED,
-                    error_code="SEMGREP_BINARY_NOT_FOUND",
-                    error_message=f"Semgrep executable '{self.executable_path}' not found",
-                    retryable=False,
-                    components={"semgrep": "failed"},
-                )
-            resolved_exec = self.executable_path
+        # 3. Resolve executable path (skipped when executing inside Docker container)
+        if self.container_runner is not None:
+            resolved_exec = "semgrep"
+        else:
+            resolved_exec_opt = _resolve_executable(self.executable_path)
+            if resolved_exec_opt is None:
+                if self.runner is run_command_bounded:
+                    return ScanExecutionResult(
+                        status=ScanStatus.FAILED,
+                        error_code="SEMGREP_BINARY_NOT_FOUND",
+                        error_message=f"Semgrep executable '{self.executable_path}' not found",
+                        retryable=False,
+                        components={"semgrep": "failed"},
+                    )
+                resolved_exec = self.executable_path
+            else:
+                resolved_exec = resolved_exec_opt
 
-        # 4. Validate local rules path on disk when executing bounded runner
+        # 4. Validate local rules path on disk when executing bounded runner or container
         rules_path_obj = Path(self.rules_path).resolve()
-        if self.runner is run_command_bounded and not rules_path_obj.exists():
+        if (
+            self.container_runner is not None or self.runner is run_command_bounded
+        ) and not rules_path_obj.exists():
             return ScanExecutionResult(
                 status=ScanStatus.FAILED,
                 error_code="SEMGREP_RULES_NOT_FOUND",
@@ -490,6 +507,7 @@ class SemgrepScannerAdapter(ScannerInterface):
                     payload=payload,
                     executable=resolved_exec,
                     rules_path=rules_path_obj,
+                    cancel_event=cancel_event,
                 )
             except Exception as exc:  # noqa: BLE001 - catch unexpected scanner crash to report failed result
                 exc_name = type(exc).__name__
@@ -504,13 +522,16 @@ class SemgrepScannerAdapter(ScannerInterface):
 
         try:
             with StagedWorkspace(
-                payload.files, base_dir=self.workspace_base_dir
+                payload.files,
+                base_dir=self.workspace_base_dir,
+                container_readable=(self.container_runner is not None),
             ) as owned_workspace:
                 return self._execute_and_normalize(
                     workspace=owned_workspace,
                     payload=payload,
                     executable=resolved_exec,
                     rules_path=rules_path_obj,
+                    cancel_event=cancel_event,
                 )
         except Exception as exc:  # noqa: BLE001 - catch unexpected staging or scanner crash to report failed result
             exc_name = type(exc).__name__
@@ -530,8 +551,69 @@ class SemgrepScannerAdapter(ScannerInterface):
         payload: ScanJobPayload,
         executable: str,
         rules_path: Path,
+        cancel_event: threading.Event | None = None,
     ) -> ScanExecutionResult:
-        """Run Semgrep bounded subprocess and normalize its JSON output."""
+        """Run Semgrep bounded subprocess (or isolated container) and normalize its JSON output."""
+        if self.container_runner is not None:
+            if rules_path.is_file():
+                container_rules_arg = f"{CONTAINER_RULES_PATH}/{rules_path.name}"
+                rules_mount = ContainerMount(
+                    host_path=rules_path,
+                    container_path=container_rules_arg,
+                    read_only=True,
+                )
+            else:
+                container_rules_arg = CONTAINER_RULES_PATH
+                rules_mount = ContainerMount(
+                    host_path=rules_path,
+                    container_path=CONTAINER_RULES_PATH,
+                    read_only=True,
+                )
+            src_mount = ContainerMount(
+                host_path=workspace.source_dir,
+                container_path=CONTAINER_SRC_PATH,
+                read_only=True,
+            )
+            container_cmd = [
+                "semgrep",
+                "scan",
+                "--config",
+                container_rules_arg,
+                "--json",
+                "--metrics=off",
+                "--disable-version-check",
+                "--no-git-ignore",
+                "--timeout",
+                "10",
+                "--max-target-bytes",
+                "1000000",
+                "--jobs",
+                "1",
+                "--quiet",
+                CONTAINER_SRC_PATH,
+            ]
+            cmd_result = self.container_runner.run(
+                container_args=container_cmd,
+                mounts=(src_mount, rules_mount),
+                cwd=workspace.path,
+                timeout_sec=self.timeout_sec,
+                max_output_bytes=self.max_output_bytes,
+                cancel_event=cancel_event,
+            )
+            if cancel_event is not None and cancel_event.is_set():
+                return ScanExecutionResult(
+                    status=ScanStatus.FAILED,
+                    error_code="SCAN_CANCELED",
+                    error_message="Semgrep scan canceled",
+                    retryable=False,
+                    components={"semgrep": "canceled"},
+                )
+            return self._interpret_command_result(
+                cmd_result=cmd_result,
+                workspace=workspace,
+                payload=payload,
+            )
+
         cmd = [
             executable,
             "scan",

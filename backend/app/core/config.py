@@ -91,6 +91,13 @@ class Settings(BaseSettings):
     AI_DEBUG_LOG: bool = False
 
     # Static Analysis Scanners & Paths
+    SCANNER_EXECUTION_MODE: Literal["disabled", "docker", "host_unsafe"] = "disabled"
+    SCANNER_DOCKER_BIN: str = "docker"
+    SCANNER_DOCKER_IMAGE: str = "sentinel-scanner:local"
+    SCANNER_CPU_LIMIT: str = "1.0"
+    SCANNER_MEMORY_LIMIT: str = "512m"
+    SCANNER_PIDS_LIMIT: int = Field(default=64, ge=1)
+    SCANNER_TMPFS_SIZE_MB: int = Field(default=64, ge=1)
     SEMGREP_PATH: str = "semgrep"
     GITLEAKS_PATH: str = "gitleaks"
     SEMGREP_RULES_PATH: str = "./rules/semgrep"
@@ -181,6 +188,12 @@ class Settings(BaseSettings):
             if self.ENABLE_DEV_UNAUTHENTICATED_SCANS:
                 raise ValueError(
                     "Production startup failure: ENABLE_DEV_UNAUTHENTICATED_SCANS must not be true in production"
+                )
+
+            # 4b. Fail-closed: unsafe host scanner execution is prohibited in production
+            if self.SCANNER_EXECUTION_MODE == "host_unsafe":
+                raise ValueError(
+                    "Production startup failure: SCANNER_EXECUTION_MODE='host_unsafe' is prohibited in production"
                 )
 
             # 5. Production must pin GITLEAKS_PATH to an explicit absolute executable path

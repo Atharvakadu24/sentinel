@@ -197,7 +197,8 @@ rules:
           - pattern: $EL.innerHTML = $VAL
           - pattern-not: $EL.innerHTML = "..."
       - pattern: document.write(...)
-      - pattern: dangerouslySetInnerHTML={{ __html: $VAL }}
+      - pattern: '<$TAG dangerouslySetInnerHTML={{ __html: $VAL }} />'
+      - pattern: '<$TAG dangerouslySetInnerHTML={{ __html: $VAL }}>...</$TAG>'
       - pattern: "{ dangerouslySetInnerHTML: { __html: $VAL } }"
 
   - id: sentinel.js.injection.sql-template-literal

@@ -87,6 +87,7 @@ class StagedWorkspace:
         workspace_id: str | None = None,
         source_dirname: str = "src",
         exclude_filenames: Iterable[str] | None = None,
+        container_readable: bool = False,
     ) -> None:
         """Initialize an ephemeral staging workspace.
 
@@ -158,6 +159,8 @@ class StagedWorkspace:
         self.staged_files: list[ScannedFile] = []
         self.skipped_files: list[ScannedFile] = []
         self.excluded_files: list[ScannedFile] = []
+        self.container_readable: bool = container_readable
+        self.out_dir: Path | None = None
         self._cleaned_up: bool = False
         self._initialized: bool = False
 
@@ -216,7 +219,13 @@ class StagedWorkspace:
 
         # Create unique workspace root and source directory
         self.path.mkdir(parents=False, exist_ok=False, mode=0o700)
-        self.source_dir.mkdir(parents=False, exist_ok=False, mode=0o700)
+        src_mode = 0o755 if self.container_readable else 0o700
+        self.source_dir.mkdir(parents=False, exist_ok=False, mode=src_mode)
+        if self.container_readable and _is_posix_platform():
+            try:
+                os.chmod(self.source_dir, src_mode)
+            except OSError:
+                pass
         self._initialized = True
 
         logger.debug("Initialized staged workspace at %s", self.path)
@@ -299,8 +308,11 @@ class StagedWorkspace:
                     if not stat.S_ISDIR(dir_stat.st_mode):
                         raise StagingError(f"Intermediate path '{curr_dir}' is not a directory")
                 else:
+                    dir_mode = 0o755 if self.container_readable else 0o700
                     try:
-                        curr_dir.mkdir(parents=False, exist_ok=False, mode=0o700)
+                        curr_dir.mkdir(parents=False, exist_ok=False, mode=dir_mode)
+                        if self.container_readable and _is_posix_platform():
+                            os.chmod(curr_dir, dir_mode)
                     except FileExistsError:
                         dir_stat = os.lstat(curr_dir)
                         if stat.S_ISLNK(dir_stat.st_mode):
@@ -312,11 +324,16 @@ class StagedWorkspace:
                                 f"Intermediate path '{curr_dir}' is not a directory"
                             ) from None
 
-            # 7. Create regular file via descriptor with O_NOFOLLOW + 0600 permissions
+            # 7. Create regular file via descriptor with O_NOFOLLOW + restrictive permissions
+            file_mode = (
+                (stat.S_IRUSR | stat.S_IWUSR | stat.S_IRGRP | stat.S_IROTH)
+                if self.container_readable
+                else (stat.S_IRUSR | stat.S_IWUSR)
+            )
             o_nofollow = getattr(os, "O_NOFOLLOW", 0)
             open_flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | o_nofollow
             try:
-                fd = os.open(unresolved_dest, open_flags, stat.S_IRUSR | stat.S_IWUSR)
+                fd = os.open(unresolved_dest, open_flags, file_mode)
             except OSError as exc:
                 if exc.errno in {
                     getattr(errno, "ELOOP", -1),
@@ -340,7 +357,7 @@ class StagedWorkspace:
                     )
                 if hasattr(os, "fchmod"):
                     try:
-                        os.fchmod(fd, stat.S_IRUSR | stat.S_IWUSR)
+                        os.fchmod(fd, file_mode)
                     except (OSError, NotImplementedError):
                         pass
                 with os.fdopen(fd, "w", encoding="utf-8", newline="") as handle:
@@ -353,10 +370,10 @@ class StagedWorkspace:
                     except OSError:
                         pass
 
-            # 8. Ensure restrictive file permissions on platforms without fchmod
+            # 8. Ensure expected file permissions on platforms without fchmod
             if not hasattr(os, "fchmod"):
                 try:
-                    dest_path.chmod(stat.S_IRUSR | stat.S_IWUSR)
+                    dest_path.chmod(file_mode)
                 except (OSError, NotImplementedError):
                     pass
 
@@ -500,9 +517,48 @@ class StagedWorkspace:
             if sub_path in self._original_to_staged:
                 return sub_path
 
+        if cleaned.startswith("/scan/src/"):
+            sub_path = cleaned[len("/scan/src/") :]
+            if sub_path in self._original_to_staged:
+                return sub_path
+
         raise StagingPathMappingError(
             f"Staged path '{staged_path}' cannot be mapped to any file staged in workspace '{self.workspace_id}'"
         )
+
+    def create_out_dir(self, dirname: str = "out") -> Path:
+        """Create a dedicated ephemeral output directory inside the workspace."""
+        clean_name = dirname.strip()
+        if (
+            not clean_name
+            or clean_name in {".", "..", self.source_dirname}
+            or "/" in clean_name
+            or "\\" in clean_name
+            or "\x00" in clean_name
+        ):
+            raise ValueError(f"Invalid output directory name: {dirname!r}")
+        if self._cleaned_up:
+            raise StagingError("Cannot create output directory in a cleaned up workspace")
+
+        target = (self.path / clean_name).resolve()
+        if target == self.path or not target.is_relative_to(self.path):
+            raise StagingPathTraversalError(
+                f"Output directory '{target}' escapes workspace '{self.path}'"
+            )
+
+        if not os.path.lexists(target):
+            out_mode = 0o777 if self.container_readable else 0o700
+            target.mkdir(parents=False, exist_ok=False, mode=out_mode)
+            if self.container_readable and _is_posix_platform():
+                try:
+                    os.chmod(target, out_mode)
+                except OSError:
+                    pass
+        elif os.path.islink(target) or not target.is_dir():
+            raise StagingSymlinkError(f"Output path '{target}' must be a regular directory")
+
+        self.out_dir = target
+        return target
 
     def cleanup(self) -> None:
         """Recursively delete the workspace directory and all contained files.
