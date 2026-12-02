@@ -1,11 +1,263 @@
 rules:
-  - id: sentinel.default.placeholder
-    message: Sentinel static analysis rule placeholder
-    severity: INFO
+  # ============================================================================
+  # Python Security Rules
+  # ============================================================================
+  - id: sentinel.python.injection.sql-format
     languages:
-      - generic
-    pattern: "TODO_SENTINEL_NEVER_MATCH"
+      - python
+    severity: ERROR
+    message: >-
+      Potential SQL injection: dynamic string formatting or concatenation passed
+      directly to database execute(). Use parameterized queries instead.
     metadata:
-      category: other
-      confidence: LOW
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: $CURSOR.execute(f"...", ...)
+      - pattern: $CURSOR.execute("..." % ..., ...)
+      - pattern: $CURSOR.execute("...".format(...), ...)
+      - pattern: $CURSOR.execute($QUERY + ..., ...)
 
+  - id: sentinel.python.injection.subprocess-shell
+    languages:
+      - python
+    severity: ERROR
+    message: >-
+      Potential command injection: subprocess invoked with shell=True or via
+      os.system(). Pass an explicit argument list with shell=False.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: subprocess.run(..., shell=True, ...)
+      - pattern: subprocess.Popen(..., shell=True, ...)
+      - pattern: subprocess.call(..., shell=True, ...)
+      - pattern: subprocess.check_output(..., shell=True, ...)
+      - pattern: os.system(...)
+
+  - id: sentinel.python.injection.eval-exec
+    languages:
+      - python
+    severity: ERROR
+    message: >-
+      Dangerous dynamic code execution via eval() or exec(). Avoid evaluating
+      untrusted input as Python code.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      severity: HIGH
+      cwe:
+        - "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: exec(...)
+
+  - id: sentinel.python.deserialization.pickle-yaml
+    languages:
+      - python
+    severity: ERROR
+    message: >-
+      Unsafe deserialization via pickle or yaml.load() without SafeLoader.
+      Use JSON or yaml.safe_load() for untrusted data.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-502: Deserialization of Untrusted Data"
+      owasp:
+        - "A08:2021 - Software and Data Integrity Failures"
+    pattern-either:
+      - pattern: pickle.loads(...)
+      - pattern: pickle.load(...)
+      - patterns:
+          - pattern: yaml.load($DATA, ...)
+          - pattern-not: yaml.load($DATA, Loader=yaml.SafeLoader, ...)
+          - pattern-not: yaml.load($DATA, Loader=yaml.CSafeLoader, ...)
+          - pattern-not: yaml.load($DATA, yaml.SafeLoader)
+          - pattern-not: yaml.load($DATA, yaml.CSafeLoader)
+
+  - id: sentinel.python.crypto.weak-hash
+    languages:
+      - python
+    severity: WARNING
+    message: >-
+      Weak cryptographic hash algorithm (MD5 or SHA-1) used. Use SHA-256 or
+      stronger for security-sensitive operations.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: MEDIUM
+      cwe:
+        - "CWE-328: Use of Weak Hash"
+      owasp:
+        - "A02:2021 - Cryptographic Failures"
+    pattern-either:
+      - patterns:
+          - pattern: hashlib.md5(...)
+          - pattern-not: hashlib.md5(..., usedforsecurity=False, ...)
+      - patterns:
+          - pattern: hashlib.sha1(...)
+          - pattern-not: hashlib.sha1(..., usedforsecurity=False, ...)
+
+  - id: sentinel.python.path-traversal.unsafe-open
+    languages:
+      - python
+    severity: WARNING
+    message: >-
+      Potential path traversal: dynamic path joined or formatted directly into
+      open(). Validate and anchor paths within an allowed base directory.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      severity: MEDIUM
+      cwe:
+        - "CWE-22: Improper Limitation of a Pathname to a Restricted Directory"
+      owasp:
+        - "A01:2021 - Broken Access Control"
+    pattern-either:
+      - pattern: open(os.path.join($BASE, $USER_INPUT), ...)
+      - pattern: open(f"...{$USER_INPUT}...", ...)
+
+  # ============================================================================
+  # JavaScript & TypeScript Security Rules
+  # ============================================================================
+  - id: sentinel.js.injection.eval-new-function
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: >-
+      Dangerous dynamic code execution via eval() or new Function(). Avoid
+      executing dynamically constructed JavaScript strings.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-95: Improper Neutralization of Directives in Dynamically Evaluated Code"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: eval(...)
+      - pattern: new Function(...)
+
+  - id: sentinel.js.injection.child-process-exec
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: >-
+      Potential command injection via child_process.exec() or execSync(). Use
+      execFile() or spawn() with an explicit argument array and shell: false.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-78: Improper Neutralization of Special Elements used in an OS Command"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: $CP.exec(`...${$ARG}...`, ...)
+      - pattern: $CP.execSync(`...${$ARG}...`, ...)
+      - pattern: $CP.exec($CMD + ..., ...)
+      - pattern: $CP.execSync($CMD + ..., ...)
+
+  - id: sentinel.js.xss.innerhtml-dangerously-set
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: >-
+      Potential DOM XSS: unescaped HTML assigned to innerHTML, document.write(),
+      or React dangerouslySetInnerHTML. Sanitize HTML or use textContent.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-79: Improper Neutralization of Input During Web Page Generation"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - patterns:
+          - pattern: $EL.innerHTML = $VAL
+          - pattern-not: $EL.innerHTML = "..."
+      - pattern: document.write(...)
+      - pattern: dangerouslySetInnerHTML={{ __html: $VAL }}
+      - pattern: "{ dangerouslySetInnerHTML: { __html: $VAL } }"
+
+  - id: sentinel.js.injection.sql-template-literal
+    languages:
+      - javascript
+      - typescript
+    severity: ERROR
+    message: >-
+      Potential SQL injection: interpolated template literal or concatenated string
+      passed to database query()/execute(). Use parameterized queries instead.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: HIGH
+      cwe:
+        - "CWE-89: Improper Neutralization of Special Elements used in an SQL Command"
+      owasp:
+        - "A03:2021 - Injection"
+    pattern-either:
+      - pattern: $DB.query(`...${$ARG}...`, ...)
+      - pattern: $DB.execute(`...${$ARG}...`, ...)
+      - pattern: $DB.query($SQL + ..., ...)
+      - pattern: $DB.execute($SQL + ..., ...)
+
+  - id: sentinel.js.crypto.weak-hash
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: >-
+      Weak cryptographic hash algorithm (MD5 or SHA-1) used in createHash().
+      Use SHA-256 or stronger.
+    metadata:
+      category: security
+      confidence: HIGH
+      severity: MEDIUM
+      cwe:
+        - "CWE-328: Use of Weak Hash"
+      owasp:
+        - "A02:2021 - Cryptographic Failures"
+    pattern-either:
+      - pattern: $CRYPTO.createHash("md5")
+      - pattern: $CRYPTO.createHash("sha1")
+
+  - id: sentinel.js.path-traversal.fs-path-join
+    languages:
+      - javascript
+      - typescript
+    severity: WARNING
+    message: >-
+      Potential path traversal: dynamic path joined directly into fs.readFile()
+      or fs.readFileSync(). Validate resolved paths against a base directory.
+    metadata:
+      category: security
+      confidence: MEDIUM
+      severity: MEDIUM
+      cwe:
+        - "CWE-22: Improper Limitation of a Pathname to a Restricted Directory"
+      owasp:
+        - "A01:2021 - Broken Access Control"
+    pattern-either:
+      - pattern: fs.readFile(path.join($BASE, $INPUT), ...)
+      - pattern: fs.readFileSync(path.join($BASE, $INPUT), ...)
