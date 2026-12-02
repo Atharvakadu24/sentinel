@@ -77,3 +77,8 @@ pgdata/
 *~
 .DS_Store
 Thumbs.db
+sentinel_review_1_gitleaks.md
+sentinel_review_2_staging.md
+sentinel_review_3_subprocess.md
+sentinel_security_fixes_review.md
+sentinel_security_review_compact.md
