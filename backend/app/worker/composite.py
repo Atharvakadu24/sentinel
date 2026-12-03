@@ -26,6 +26,7 @@ from app.domain.findings import (
     FindingSourceRef,
 )
 from app.services.job_service import sanitize_failure_message
+from app.worker.container_runner import DockerScannerRunner
 from app.worker.gitleaks import (
     _UNTRUSTED_REPO_CONTROL_FILENAMES,
     GitleaksScannerAdapter,
@@ -249,6 +250,7 @@ class CompositeScannerEngine:
         *,
         semgrep: ScannerInterface | None = None,
         gitleaks: ScannerInterface | None = None,
+        container_runner: DockerScannerRunner | None = None,
         workspace_base_dir: str | Path | None = None,
         stop_on_failure: bool = False,
     ) -> None:
@@ -280,13 +282,19 @@ class CompositeScannerEngine:
                 "semgrep",
                 semgrep
                 if semgrep is not None
-                else SemgrepScannerAdapter(workspace_base_dir=self.workspace_base_dir),
+                else SemgrepScannerAdapter(
+                    container_runner=container_runner,
+                    workspace_base_dir=self.workspace_base_dir,
+                ),
             )
             self.register(
                 "gitleaks",
                 gitleaks
                 if gitleaks is not None
-                else GitleaksScannerAdapter(workspace_base_dir=self.workspace_base_dir),
+                else GitleaksScannerAdapter(
+                    container_runner=container_runner,
+                    workspace_base_dir=self.workspace_base_dir,
+                ),
             )
 
     def register(
