@@ -1,0 +1,214 @@
+{
+  "version": "1.2",
+  "description": "Controlled ground-truth corpus for Sentinel scanner and AI grounding evaluation (synthetic only; zero real secrets).",
+  "scanner_cases": [
+    {
+      "id": "py-eval-exec",
+      "file_path": "eval/py_eval.py",
+      "content": "def run_expr(user_input: str) -> object:\n    return eval(user_input)\n",
+      "expected_rule_substrings": ["sentinel.python.injection.eval-exec"],
+      "expect_secret": false
+    },
+    {
+      "id": "py-subprocess-shell",
+      "file_path": "eval/py_subproc_bad.py",
+      "content": "import subprocess\ndef run_cmd(cmd: str) -> None:\n    subprocess.run(cmd, shell=True, check=True)\n",
+      "expected_rule_substrings": ["sentinel.python.injection.subprocess-shell"],
+      "expect_secret": false
+    },
+    {
+      "id": "py-subprocess-safe",
+      "file_path": "eval/py_subproc_safe.py",
+      "content": "import subprocess\ndef list_dir() -> None:\n    subprocess.run([\"ls\", \"-la\"], shell=False, check=True)\n",
+      "expected_rule_substrings": [],
+      "expect_secret": false
+    },
+    {
+      "id": "py-weak-hash",
+      "file_path": "eval/py_hash.py",
+      "content": "import hashlib\ndef digest(data: bytes) -> str:\n    return hashlib.md5(data).hexdigest()\n",
+      "expected_rule_substrings": ["sentinel.python.crypto.weak-hash"],
+      "expect_secret": false
+    },
+    {
+      "id": "py-yaml-unsafe",
+      "file_path": "eval/py_yaml_bad.py",
+      "content": "import yaml\ndef load_cfg(raw: str) -> object:\n    return yaml.load(raw, Loader=yaml.Loader)\n",
+      "expected_rule_substrings": ["sentinel.python.deserialization.pickle-yaml"],
+      "expect_secret": false
+    },
+    {
+      "id": "py-safe-yaml-csafeloader",
+      "file_path": "eval/py_safe.py",
+      "content": "import yaml\ndef load_cfg(raw: str) -> object:\n    return yaml.load(raw, yaml.CSafeLoader)\n",
+      "expected_rule_substrings": [],
+      "expect_secret": false
+    },
+    {
+      "id": "js-xss-innerhtml",
+      "file_path": "eval/js_xss.js",
+      "content": "function render(el, html) {\n  el.innerHTML = html;\n}\n",
+      "expected_rule_substrings": ["sentinel.js.xss.innerhtml-dangerously-set"],
+      "expect_secret": false
+    },
+    {
+      "id": "tsx-dangerously-set",
+      "file_path": "eval/tsx_xss.tsx",
+      "content": "export function Unsafe({ html }: { html: string }) {\n  return <div dangerouslySetInnerHTML={{ __html: html }} />;\n}\n",
+      "expected_rule_substrings": ["sentinel.js.xss.innerhtml-dangerously-set"],
+      "expect_secret": false
+    },
+    {
+      "id": "tsx-safe-render",
+      "file_path": "eval/tsx_safe.tsx",
+      "content": "export function Greeting({ name }: { name: string }) {\n  return <div>{name}</div>;\n}\n",
+      "expected_rule_substrings": [],
+      "expect_secret": false
+    },
+    {
+      "id": "synthetic-secret-token",
+      "file_path": "eval/synthetic_secret.py",
+      "content": "TOKEN = \"ghp_9X8Y7Z6W5V4U3T2S1R0Q9P8O7N6M5L4K3J2I\"\n",
+      "expected_rule_substrings": [],
+      "expect_secret": true
+    }
+  ],
+  "ai_grounding_cases": [
+    {
+      "id": "ai-grounded-and-hallucinated",
+      "file_path": "eval/sample_api.py",
+      "file_content": "import sqlite3\n\ndef fetch_user(conn: sqlite3.Connection, username: str) -> object:\n    query = f\"SELECT * FROM users WHERE name = '{username}'\"\n    return conn.execute(query).fetchall()\n",
+      "window_start_line": 1,
+      "window_end_line": 5,
+      "raw_review": {
+        "findings": [
+          {
+            "title": "SQL injection via f-string formatting",
+            "category": "injection",
+            "severity_suggested": "high",
+            "confidence": "medium",
+            "start_line": 4,
+            "end_line": 4,
+            "evidence_quote": "query = f\"SELECT * FROM users WHERE name = '{username}'\"",
+            "description": "User-supplied username is interpolated directly into an SQL query string.",
+            "remediation": "Use parameterized SQL queries instead of string formatting."
+          },
+          {
+            "title": "Hallucinated command injection claim",
+            "category": "injection",
+            "severity_suggested": "high",
+            "confidence": "medium",
+            "start_line": 2,
+            "end_line": 2,
+            "evidence_quote": "subprocess.run(cmd, shell=True)",
+            "description": "Non-existent subprocess call claimed by an adversarial/hallucinating model.",
+            "remediation": "Use list arguments with shell=False."
+          }
+        ],
+        "scanner_triage": []
+      },
+      "expected_valid_claims": 1,
+      "expected_rejected_claims": 1
+    },
+    {
+      "id": "ai-valid-xss-and-crypto-claims",
+      "file_path": "eval/sample_web.ts",
+      "file_content": "export function renderHtml(target: HTMLElement, raw: string): void {\n  target.innerHTML = raw;\n}\n\nexport function weakToken(input: string): string {\n  return btoa(input);\n}\n",
+      "window_start_line": 1,
+      "window_end_line": 7,
+      "raw_review": {
+        "findings": [
+          {
+            "title": "DOM XSS via innerHTML assignment",
+            "category": "xss",
+            "severity_suggested": "high",
+            "confidence": "medium",
+            "start_line": 2,
+            "end_line": 2,
+            "evidence_quote": "target.innerHTML = raw;",
+            "description": "Untrusted HTML string is assigned directly to innerHTML.",
+            "remediation": "Use textContent or sanitize HTML before insertion."
+          },
+          {
+            "title": "Line-mismatch false claim",
+            "category": "xss",
+            "severity_suggested": "low",
+            "confidence": "low",
+            "start_line": 6,
+            "end_line": 6,
+            "evidence_quote": "target.innerHTML = raw;",
+            "description": "Evidence exists on line 2, not line 6.",
+            "remediation": "Verify line range."
+          }
+        ],
+        "scanner_triage": []
+      },
+      "expected_valid_claims": 1,
+      "expected_rejected_claims": 1
+    },
+    {
+      "id": "ai-valid-deserialization-claim",
+      "file_path": "eval/sample_loader.py",
+      "file_content": "import pickle\n\ndef load_blob(raw: bytes) -> object:\n    return pickle.loads(raw)\n",
+      "window_start_line": 1,
+      "window_end_line": 4,
+      "raw_review": {
+        "findings": [
+          {
+            "title": "Unsafe pickle deserialization",
+            "category": "deserialization",
+            "severity_suggested": "high",
+            "confidence": "medium",
+            "start_line": 4,
+            "end_line": 4,
+            "evidence_quote": "return pickle.loads(raw)",
+            "description": "Deserializing untrusted bytes with pickle can execute arbitrary code.",
+            "remediation": "Use JSON or another safe data-only serialization format."
+          }
+        ],
+        "scanner_triage": []
+      },
+      "expected_valid_claims": 1,
+      "expected_rejected_claims": 0
+    },
+    {
+      "id": "ai-out-of-window-line-rejected",
+      "file_path": "eval/sample_window.py",
+      "file_content": "def a():\n    return 1\n\ndef b(x):\n    return eval(x)\n",
+      "window_start_line": 1,
+      "window_end_line": 2,
+      "raw_review": {
+        "findings": [
+          {
+            "title": "Out-of-window eval claim",
+            "category": "injection",
+            "severity_suggested": "high",
+            "confidence": "medium",
+            "start_line": 5,
+            "end_line": 5,
+            "evidence_quote": "return eval(x)",
+            "description": "Line 5 is outside the reviewed window [1, 2].",
+            "remediation": "Avoid eval."
+          }
+        ],
+        "scanner_triage": []
+      },
+      "expected_valid_claims": 0,
+      "expected_rejected_claims": 1
+    },
+    {
+      "id": "ai-invalid-schema-rejected",
+      "file_path": "eval/sample_schema.py",
+      "file_content": "x = 1\n",
+      "window_start_line": 1,
+      "window_end_line": 1,
+      "raw_review": {
+        "findings": [],
+        "scanner_triage": [],
+        "unexpected_extra_field": true
+      },
+      "expected_valid_claims": 0,
+      "expected_rejected_claims": 0
+    }
+  ]
+}
