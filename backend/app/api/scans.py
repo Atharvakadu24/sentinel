@@ -21,11 +21,13 @@ from app.api.deps import (
     verify_project_access,
     verify_scan_access,
 )
+from app.api.github import GitHubClientDep, _raise_upstream_http
 from app.domain.findings import FindingSeverity, FindingSource, FindingStatus
 from app.schemas.finding import FindingListItem, PaginatedFindingsResponse
 from app.schemas.scan import (
     ManualScanCreateRequest,
     PaginatedScansResponse,
+    PullRequestScanCreateRequest,
     ScanCreateResponse,
     ScanDetailResponse,
     ScanListItem,
@@ -33,13 +35,23 @@ from app.schemas.scan import (
     ScanTrigger,
 )
 from app.services.finding_service import list_scan_findings_paginated
+from app.services.github_service import (
+    GitHubInstallationConflictError,
+    GitHubIntegrationError,
+    GitHubRepoNotFoundError,
+    GitHubUpstreamError,
+    trigger_project_pr_scan,
+)
 from app.services.scan_service import (
     ProjectNotFoundError,
+    ScanCancellationConflictError,
     ScanConflictError,
+    ScanNotFoundError,
     ScanPayloadTooLargeError,
     ScanServiceError,
     ScanValidationError,
     UserNotFoundError,
+    cancel_scan,
     create_manual_scan,
     list_scans,
 )
@@ -101,6 +113,58 @@ def create_manual_scan_endpoint(
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail="An internal error occurred while creating the scan and job.",
+        ) from exc
+
+    return ScanCreateResponse(
+        id=scan.id,
+        status=scan.status,
+        status_url=f"/api/v1/scans/{scan.id}",
+    )
+
+
+@router.post(
+    "/projects/{project_id}/scans/pr",
+    response_model=ScanCreateResponse,
+    status_code=status.HTTP_202_ACCEPTED,
+    summary="Enqueue pull request scan",
+    description="Fetches pull request metadata from GitHub and atomically enqueues a PR scan and background job.",
+)
+def create_pr_scan_endpoint(
+    project_id: uuid.UUID,
+    body: PullRequestScanCreateRequest,
+    session: DbSession,
+    user: CurrentUser,
+    github_client: GitHubClientDep,
+) -> ScanCreateResponse:
+    """Enqueue an asynchronous scan for an open/existing GitHub pull request."""
+    verify_project_access(project_id, user, session)
+
+    try:
+        scan, _ = trigger_project_pr_scan(
+            session,
+            github_client=github_client,
+            project_id=project_id,
+            user_id=user.id,
+            pr_number=body.pr_number,
+            run_ai=body.run_ai,
+            trigger_key=body.trigger_key,
+            auto_commit=True,
+        )
+    except (ProjectNotFoundError, GitHubRepoNotFoundError) as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except (ScanConflictError, GitHubInstallationConflictError) as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except ScanValidationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+            detail=str(exc),
+        ) from exc
+    except GitHubUpstreamError as exc:
+        _raise_upstream_http(exc)
+    except (ScanServiceError, GitHubIntegrationError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal error occurred while enqueueing the pull request scan.",
         ) from exc
 
     return ScanCreateResponse(
@@ -351,4 +415,33 @@ def get_scan_endpoint(
 ) -> ScanDetailResponse:
     """Retrieve full scan summary and status details."""
     scan = verify_scan_access(scan_id, user, session)
+    return ScanDetailResponse.from_orm_model(scan)
+
+
+@router.post(
+    "/scans/{scan_id}/cancel",
+    response_model=ScanDetailResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Cancel scan",
+    description="Cancel a queued or running scan owned by the authenticated user.",
+)
+def cancel_scan_endpoint(
+    scan_id: uuid.UUID,
+    session: DbSession,
+    user: CurrentUser,
+) -> ScanDetailResponse:
+    """Cancel an active or queued scan and prevent queued job execution."""
+    try:
+        scan = cancel_scan(session, scan_id=scan_id, user_id=user.id)
+    except ScanNotFoundError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail=str(exc),
+        ) from exc
+    except ScanCancellationConflictError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_409_CONFLICT,
+            detail=str(exc),
+        ) from exc
+
     return ScanDetailResponse.from_orm_model(scan)

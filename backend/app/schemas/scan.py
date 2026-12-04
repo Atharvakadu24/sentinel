@@ -73,6 +73,27 @@ class ManualScanCreateRequest(BaseModel):
     )
 
 
+class PullRequestScanCreateRequest(BaseModel):
+    """Payload for POST /projects/{id}/scans/pr."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    pr_number: int = Field(
+        ...,
+        ge=1,
+        description="Pull request number to scan.",
+    )
+    run_ai: bool = Field(
+        default=True,
+        description="Whether to run the AI secondary reviewer if deterministic engines find issues.",
+    )
+    trigger_key: str | None = Field(
+        default=None,
+        max_length=255,
+        description="Optional idempotency/trigger key. Defaults to pr:<number>:<head_sha>.",
+    )
+
+
 class ScanCreateResponse(BaseModel):
     """202 Accepted response for scan enqueue (Section 9.3)."""
 

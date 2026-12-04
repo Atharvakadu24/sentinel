@@ -8,8 +8,9 @@ from __future__ import annotations
 import hashlib
 import uuid
 from typing import Annotated
+from urllib.parse import urlparse
 
-from fastapi import Cookie, Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, Request, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -25,7 +26,67 @@ DbSession = Annotated[Session, Depends(get_db_session)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
 
 
+_MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+
+
+def _extract_origin(raw_url: str | None) -> str | None:
+    """Extract normalized scheme://netloc origin from a URL or Origin header."""
+    if not raw_url:
+        return None
+    cleaned = raw_url.strip()
+    if not cleaned or cleaned.lower() == "null":
+        return None
+    parsed = urlparse(cleaned)
+    if parsed.scheme.lower() not in ("http", "https") or not parsed.netloc:
+        return None
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
+
+
+def _verify_cookie_csrf_origin(request: Request, settings: Settings) -> None:
+    """Enforce CSRF origin checks on cookie-authenticated mutating requests."""
+    if request.method.upper() not in _MUTATING_METHODS:
+        return
+
+    sec_fetch_site = (request.headers.get("sec-fetch-site") or "").strip().lower()
+    if sec_fetch_site == "cross-site":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Cross-site state-changing request blocked by CSRF protection",
+        )
+
+    allowed_origins: set[str] = set()
+    frontend_origin = _extract_origin(settings.FRONTEND_ORIGIN)
+    if frontend_origin is not None:
+        allowed_origins.add(frontend_origin)
+
+    host_header = request.headers.get("host")
+    if host_header:
+        self_origin = _extract_origin(f"{request.url.scheme}://{host_header}")
+        if self_origin is not None:
+            allowed_origins.add(self_origin)
+
+    origin_header = request.headers.get("origin")
+    if origin_header is not None:
+        normalized_origin = _extract_origin(origin_header)
+        if normalized_origin is None or normalized_origin not in allowed_origins:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Request Origin is not permitted for cookie-authenticated mutation",
+            )
+        return
+
+    referer_header = request.headers.get("referer")
+    if referer_header is not None:
+        normalized_referer = _extract_origin(referer_header)
+        if normalized_referer is None or normalized_referer not in allowed_origins:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Request Referer is not permitted for cookie-authenticated mutation",
+            )
+
+
 def get_current_session(
+    request: Request,
     session: DbSession,
     settings: AppSettings,
     sentinel_session: Annotated[str | None, Cookie()] = None,
@@ -36,13 +97,19 @@ def get_current_session(
     Blueprint Section 4 & Section 12 (Threat T17):
     - Server-side user session verified by SHA-256 token digest.
     - Fails closed with 401 Unauthorized if missing, expired, revoked, or user is soft-deleted.
+    - Enforces CSRF origin checks when authenticating mutating requests via cookie.
     """
     token: str | None = None
+    using_cookie_auth = False
 
     if sentinel_session:
         token = sentinel_session
+        using_cookie_auth = True
     elif authorization and authorization.lower().startswith("bearer "):
         token = authorization[7:].strip()
+
+    if using_cookie_auth:
+        _verify_cookie_csrf_origin(request, settings)
 
     if token:
         token_hash = hashlib.sha256(token.encode("utf-8")).digest()

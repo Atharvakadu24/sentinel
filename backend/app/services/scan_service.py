@@ -63,6 +63,10 @@ class ScanPayloadTooLargeError(ScanServiceError):
     """Raised when file or batch size exceeds maximum allowed limits (maps to HTTP 413)."""
 
 
+class ScanCancellationConflictError(ScanServiceError):
+    """Raised when a scan cannot be canceled in its current terminal state (maps to HTTP 409)."""
+
+
 class ProjectNotFoundError(ScanServiceError):
     """Raised when referenced project does not exist (maps to HTTP 404)."""
 
@@ -589,3 +593,63 @@ def list_scans(
     )
     items = list(session.scalars(stmt).all())
     return items, total
+
+
+def cancel_scan(
+    session: Session,
+    *,
+    scan_id: uuid.UUID,
+    user_id: uuid.UUID,
+    auto_commit: bool = True,
+) -> Scan:
+    """Cancel a queued or running scan owned by `user_id` atomically.
+
+    - Fails with ScanNotFoundError (404) if missing or owned by another user.
+    - Fails with ScanCancellationConflictError (409) if scan is already terminal.
+    - Marks queued jobs as failed so they are never claimed; running jobs are
+      stopped asynchronously by JobHeartbeat observing scan.status == 'canceled'.
+    """
+    stmt = (
+        select(Scan)
+        .join(Project, Scan.project_id == Project.id)
+        .where(
+            Scan.id == scan_id,
+            Project.owner_user_id == user_id,
+            Project.deleted_at.is_(None),
+        )
+        .with_for_update()
+    )
+    scan = session.scalars(stmt).first()
+    if scan is None:
+        raise ScanNotFoundError(f"Scan with ID '{scan_id}' not found")
+
+    if scan.status not in (ScanStatus.QUEUED.value, ScanStatus.RUNNING.value):
+        raise ScanCancellationConflictError(
+            f"Scan '{scan_id}' cannot be canceled in status '{scan.status}'"
+        )
+
+    now = utc_now()
+    scan.status = ScanStatus.CANCELED.value
+    scan.error_code = "SCAN_CANCELED"
+    scan.error_message = "Scan canceled by user."
+    if scan.finished_at is None:
+        scan.finished_at = now
+
+    session.execute(
+        update(Job)
+        .where(Job.scan_id == scan.id, Job.status == "queued")
+        .values(
+            status="failed",
+            locked_by=None,
+            locked_until=None,
+            last_error="Scan canceled by user.",
+            updated_at=now,
+        )
+    )
+
+    session.flush()
+    if auto_commit:
+        session.commit()
+        session.refresh(scan)
+
+    return scan

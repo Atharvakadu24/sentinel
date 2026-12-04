@@ -281,6 +281,22 @@ class GitHubPullRequestFile:
 
 
 @dataclass(frozen=True, slots=True)
+class GitHubPullRequestInfo:
+    """Validated metadata for a GitHub pull request."""
+
+    number: int
+    title: str
+    state: str
+    head_sha: str
+    head_ref: str | None = None
+    base_ref: str | None = None
+    author_login: str | None = None
+    draft: bool = False
+    html_url: str | None = None
+    updated_at: datetime | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class GitHubFileContent:
     """Result of fetching a single file blob from the GitHub Contents API."""
 
@@ -1254,6 +1270,109 @@ class GitHubAppClient(GitHubOAuthClient):
                 raise GitHubClientError("GitHub repository pagination exceeded maximum page limit")
 
         return repositories
+
+    def _parse_pull_request(self, item: Any) -> GitHubPullRequestInfo:
+        if not isinstance(item, dict):
+            raise GitHubClientError("Malformed pull request entry in GitHub API response")
+
+        raw_number = item.get("number")
+        if isinstance(raw_number, bool) or not isinstance(raw_number, int) or raw_number <= 0:
+            raise GitHubClientError("Pull request entry missing valid 'number'")
+
+        title = item.get("title")
+        if not isinstance(title, str) or not title.strip():
+            raise GitHubClientError("Pull request entry missing valid 'title'")
+
+        pr_state = item.get("state")
+        if not isinstance(pr_state, str) or not pr_state.strip():
+            raise GitHubClientError("Pull request entry missing valid 'state'")
+
+        head = item.get("head")
+        if not isinstance(head, dict):
+            raise GitHubClientError("Pull request entry missing 'head' object")
+        head_sha = head.get("sha")
+        if not isinstance(head_sha, str) or not head_sha.strip():
+            raise GitHubClientError("Pull request entry missing 'head.sha'")
+        head_ref = head.get("ref")
+
+        base = item.get("base")
+        base_ref = base.get("ref") if isinstance(base, dict) else None
+
+        user_obj = item.get("user")
+        author_login = user_obj.get("login") if isinstance(user_obj, dict) else None
+
+        return GitHubPullRequestInfo(
+            number=raw_number,
+            title=title.strip(),
+            state=pr_state.strip().lower(),
+            head_sha=head_sha.strip(),
+            head_ref=head_ref.strip() if isinstance(head_ref, str) and head_ref.strip() else None,
+            base_ref=base_ref.strip() if isinstance(base_ref, str) and base_ref.strip() else None,
+            author_login=(
+                author_login.strip()
+                if isinstance(author_login, str) and author_login.strip()
+                else None
+            ),
+            draft=bool(item.get("draft", False)),
+            html_url=_parse_optional_avatar_url(item.get("html_url")),
+            updated_at=_parse_iso_datetime(
+                item.get("updated_at") if isinstance(item.get("updated_at"), str) else None
+            ),
+        )
+
+    def list_pull_requests(
+        self,
+        installation_id: int,
+        full_name: str,
+        *,
+        state: Literal["open", "closed", "all"] = "open",
+        page: int = 1,
+        per_page: int = 30,
+    ) -> list[GitHubPullRequestInfo]:
+        """List pull requests for a repository through an installation token."""
+        if state not in ("open", "closed", "all"):
+            raise GitHubValidationError(
+                "state must be 'open', 'closed', or 'all'", status_code=None
+            )
+        if isinstance(page, bool) or page < 1:
+            raise GitHubValidationError("page must be >= 1", status_code=None)
+        if isinstance(per_page, bool) or not (1 <= per_page <= 100):
+            raise GitHubValidationError("per_page must be between 1 and 100", status_code=None)
+
+        owner, repo = _split_full_name(full_name)
+        path = (
+            f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/pulls"
+            f"?state={state}&per_page={per_page}&page={page}"
+        )
+        response = self._installation_get(installation_id, path)
+        try:
+            data = response.json()
+        except Exception as exc:
+            raise GitHubClientError("Malformed JSON in pull requests response") from exc
+
+        if not isinstance(data, list):
+            raise GitHubClientError("Unexpected pull requests response structure")
+
+        return [self._parse_pull_request(item) for item in data]
+
+    def get_pull_request(
+        self,
+        installation_id: int,
+        full_name: str,
+        pr_number: int,
+    ) -> GitHubPullRequestInfo:
+        """Fetch metadata for a single pull request."""
+        if isinstance(pr_number, bool) or pr_number <= 0:
+            raise GitHubValidationError("pr_number must be a positive integer", status_code=None)
+        owner, repo = _split_full_name(full_name)
+        path = f"/repos/{quote(owner, safe='')}/{quote(repo, safe='')}/pulls/{pr_number}"
+        response = self._installation_get(installation_id, path)
+        try:
+            data = response.json()
+        except Exception as exc:
+            raise GitHubClientError("Malformed JSON in pull request response") from exc
+
+        return self._parse_pull_request(data)
 
     def list_pull_request_files(
         self,

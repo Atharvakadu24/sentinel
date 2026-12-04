@@ -152,3 +152,32 @@ class GitHubWebhookResponse(BaseModel):
     scan_id: uuid.UUID | None = Field(
         default=None, description="Enqueued or linked scan ID when applicable."
     )
+
+
+class GitHubPullRequestItem(BaseModel):
+    """Sanitized pull request item returned by GET /projects/{project_id}/pulls."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    number: int = Field(..., ge=1)
+    title: str
+    state: str
+    head_sha: str
+    head_ref: str | None = None
+    base_ref: str | None = None
+    author_login: str | None = None
+    draft: bool = False
+    html_url: str | None = None
+    updated_at: datetime | None = None
+
+
+class GitHubPullRequestListResponse(BaseModel):
+    """Paginated list of pull requests for a connected GitHub project."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    project_id: uuid.UUID
+    items: list[GitHubPullRequestItem]
+    state: Literal["open", "closed", "all"]
+    page: int
+    per_page: int

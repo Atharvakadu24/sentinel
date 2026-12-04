@@ -12,6 +12,7 @@ import hashlib
 import hmac
 import logging
 import secrets
+import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from urllib.parse import unquote, urlencode, urlsplit
@@ -469,3 +470,35 @@ def revoke_session(
         raise AuthServiceError("Unexpected error revoking user session.") from exc
 
     return user_session
+
+
+def revoke_all_user_sessions(
+    session: Session,
+    *,
+    user_id: uuid.UUID,
+    auto_commit: bool = False,
+) -> int:
+    """Revoke all active sessions belonging to `user_id`.
+
+    Returns the number of sessions marked revoked.
+    """
+    now = utc_now()
+    stmt = (
+        update(UserSession)
+        .where(
+            UserSession.user_id == user_id,
+            UserSession.revoked_at.is_(None),
+        )
+        .values(revoked_at=now)
+    )
+    try:
+        result = session.execute(stmt)
+        revoked_count = int(getattr(result, "rowcount", 0) or 0)
+        session.flush()
+        if auto_commit:
+            session.commit()
+    except Exception as exc:
+        session.rollback()
+        raise AuthServiceError("Unexpected error revoking all user sessions.") from exc
+
+    return revoked_count

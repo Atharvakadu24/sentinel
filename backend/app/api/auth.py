@@ -39,6 +39,7 @@ from app.services.auth_service import (
     AuthValidationError,
     complete_github_login_callback,
     initiate_github_login,
+    revoke_all_user_sessions,
     revoke_session,
 )
 from app.services.github_client import GitHubConfigurationError, GitHubOAuthClient
@@ -291,6 +292,40 @@ def logout_endpoint(
     response.status_code = status.HTTP_204_NO_CONTENT
     response.delete_cookie(
         key="sentinel_session",
+        path="/",
+        httponly=True,
+        samesite="lax",
+        secure=(settings.APP_ENV == "production"),
+    )
+    _set_no_store_headers(response)
+    return response
+
+
+@router.post(
+    "/logout-all",
+    status_code=status.HTTP_204_NO_CONTENT,
+    response_class=Response,
+    summary="Revoke all user sessions",
+    description="Revoke all active sessions for the authenticated user and clear the session cookie.",
+)
+def logout_all_endpoint(
+    current_session: CurrentSession,
+    session: DbSession,
+    settings: AppSettings,
+    response: Response,
+) -> Response:
+    """Revoke every active session owned by the authenticated user."""
+    try:
+        revoke_all_user_sessions(session, user_id=current_session.user_id)
+    except AuthServiceError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="An internal error occurred while revoking sessions.",
+        ) from exc
+
+    response.status_code = status.HTTP_204_NO_CONTENT
+    response.delete_cookie(
+        key=SESSION_COOKIE_NAME,
         path="/",
         httponly=True,
         samesite="lax",

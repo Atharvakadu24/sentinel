@@ -11,12 +11,15 @@ Implements Blueprint Section 8.1 (Projects API contracts) and Section 12
 
 from __future__ import annotations
 
-from typing import Annotated
+import uuid
+from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
 from app.api.deps import CurrentUser, DbSession, verify_project_access
+from app.api.github import GitHubClientDep, _raise_upstream_http
 from app.db.models.project import Project
+from app.schemas.github import GitHubPullRequestListResponse
 from app.schemas.project import (
     ManualProjectCreateRequest,
     PaginatedProjectsResponse,
@@ -25,6 +28,13 @@ from app.schemas.project import (
     ProjectListItem,
     ProjectStatus,
     ProjectUpdateRequest,
+)
+from app.services.github_service import (
+    GitHubInstallationConflictError,
+    GitHubIntegrationError,
+    GitHubRepoNotFoundError,
+    GitHubUpstreamError,
+    list_project_pull_requests,
 )
 from app.services.project_service import (
     ProjectConflictError,
@@ -210,3 +220,56 @@ def delete_project_endpoint(
         ) from exc
 
     return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
+@router.get(
+    "/projects/{project_id}/pulls",
+    response_model=GitHubPullRequestListResponse,
+    status_code=status.HTTP_200_OK,
+    summary="List project pull requests",
+    description="List pull requests for a connected GitHub project owned by the authenticated user.",
+)
+def list_project_pulls_endpoint(
+    project_id: uuid.UUID,
+    session: DbSession,
+    user: CurrentUser,
+    github_client: GitHubClientDep,
+    state: Annotated[
+        Literal["open", "closed", "all"],
+        Query(description="Filter pull requests by state ('open', 'closed', 'all')."),
+    ] = "open",
+    page: Annotated[int, Query(ge=1, description="GitHub API page number.")] = 1,
+    per_page: Annotated[int, Query(ge=1, le=100, description="Items per page.")] = 30,
+) -> GitHubPullRequestListResponse:
+    """List pull requests for an owned GitHub-connected project."""
+    verify_project_access(project_id, user, session)
+
+    try:
+        items = list_project_pull_requests(
+            session,
+            github_client=github_client,
+            project_id=project_id,
+            user_id=user.id,
+            state=state,
+            page=page,
+            per_page=per_page,
+        )
+    except GitHubRepoNotFoundError as exc:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail=str(exc)) from exc
+    except GitHubInstallationConflictError as exc:
+        raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=str(exc)) from exc
+    except GitHubUpstreamError as exc:
+        _raise_upstream_http(exc)
+    except GitHubIntegrationError as exc:
+        raise HTTPException(
+            status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
+            detail="Failed to list repository pull requests.",
+        ) from exc
+
+    return GitHubPullRequestListResponse(
+        project_id=project_id,
+        items=items,
+        state=state,
+        page=page,
+        per_page=per_page,
+    )

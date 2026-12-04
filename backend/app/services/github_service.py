@@ -7,6 +7,7 @@ import logging
 import secrets
 import uuid
 from datetime import datetime, timedelta
+from typing import Literal
 from urllib.parse import quote
 
 import sqlalchemy as sa
@@ -16,8 +17,8 @@ from sqlalchemy.orm import Session
 
 from app.core.config import Settings
 from app.db.base import utc_now
-from app.db.models import GitHubInstallation, GitHubInstallState, Project, User
-from app.schemas.github import GitHubRepositoryItem
+from app.db.models import GitHubInstallation, GitHubInstallState, Job, Project, Scan, User
+from app.schemas.github import GitHubPullRequestItem, GitHubRepositoryItem
 from app.services.github_client import (
     GitHubAppClient,
     GitHubAuthenticationError,
@@ -560,3 +561,135 @@ def connect_github_repository(
         raise GitHubIntegrationError("Database error connecting GitHub repository") from exc
 
     return project
+
+
+def _get_owned_github_project_and_installation(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> tuple[Project, GitHubInstallation]:
+    """Load an active GitHub-connected project owned by `user_id` and its installation."""
+    project = session.scalar(
+        select(Project).where(
+            Project.id == project_id,
+            Project.owner_user_id == user_id,
+            Project.deleted_at.is_(None),
+        )
+    )
+    if project is None:
+        raise GitHubRepoNotFoundError(f"Project with ID '{project_id}' not found")
+
+    if project.kind != "github" or project.installation_id is None or not project.full_name:
+        raise GitHubInstallationConflictError("Project is not connected to a GitHub repository")
+
+    if project.status != "active":
+        raise GitHubInstallationConflictError(
+            f"Project '{project_id}' is not active (status={project.status})"
+        )
+
+    inst = session.scalar(
+        select(GitHubInstallation).where(
+            GitHubInstallation.id == project.installation_id,
+            GitHubInstallation.owner_user_id == user_id,
+            GitHubInstallation.status == "active",
+        )
+    )
+    if inst is None:
+        raise GitHubInstallationConflictError(
+            "GitHub App installation for this project is not active"
+        )
+
+    return project, inst
+
+
+def list_project_pull_requests(
+    session: Session,
+    *,
+    github_client: GitHubAppClient,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    state: Literal["open", "closed", "all"] = "open",
+    page: int = 1,
+    per_page: int = 30,
+) -> list[GitHubPullRequestItem]:
+    """List pull requests for an owned GitHub-connected project."""
+    project, inst = _get_owned_github_project_and_installation(
+        session, project_id=project_id, user_id=user_id
+    )
+    assert project.full_name is not None
+
+    try:
+        prs = github_client.list_pull_requests(
+            inst.installation_id,
+            project.full_name,
+            state=state,
+            page=page,
+            per_page=per_page,
+        )
+    except GitHubClientError as exc:
+        raise _map_client_error(exc, "Failed to list pull requests for repository") from exc
+
+    return [
+        GitHubPullRequestItem(
+            number=pr.number,
+            title=pr.title,
+            state=pr.state,
+            head_sha=pr.head_sha,
+            head_ref=pr.head_ref,
+            base_ref=pr.base_ref,
+            author_login=pr.author_login,
+            draft=pr.draft,
+            html_url=pr.html_url,
+            updated_at=pr.updated_at,
+        )
+        for pr in prs
+    ]
+
+
+def trigger_project_pr_scan(
+    session: Session,
+    *,
+    github_client: GitHubAppClient,
+    project_id: uuid.UUID,
+    user_id: uuid.UUID,
+    pr_number: int,
+    run_ai: bool = True,
+    trigger_key: str | None = None,
+    auto_commit: bool = False,
+) -> tuple[Scan, Job]:
+    """Fetch PR metadata from GitHub and enqueue an asynchronous PR scan job."""
+    from app.services.scan_service import create_github_pr_scan
+
+    project, inst = _get_owned_github_project_and_installation(
+        session, project_id=project_id, user_id=user_id
+    )
+    assert project.full_name is not None
+    assert project.github_repo_id is not None
+
+    try:
+        pr = github_client.get_pull_request(
+            inst.installation_id,
+            project.full_name,
+            pr_number,
+        )
+    except GitHubNotFoundError as exc:
+        raise GitHubRepoNotFoundError(
+            f"Pull request #{pr_number} not found in '{project.full_name}'"
+        ) from exc
+    except GitHubClientError as exc:
+        raise _map_client_error(exc, "Failed to fetch pull request metadata from GitHub") from exc
+
+    return create_github_pr_scan(
+        session,
+        project_id=project.id,
+        installation_id=inst.installation_id,
+        github_repo_id=project.github_repo_id,
+        full_name=project.full_name,
+        pr_number=pr.number,
+        head_sha=pr.head_sha,
+        pr_title=pr.title,
+        trigger_key=trigger_key,
+        run_ai=run_ai,
+        auto_commit=auto_commit,
+    )
