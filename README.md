@@ -17,8 +17,11 @@ Sentinel addresses this with a planned **three-tier verification pipeline**:
 
 ## Current Status
 
-- **Implemented & Verified:** Repository foundation, environment configuration templates ([`.env.example`](.env.example)), root ignore rules ([`.gitignore`](.gitignore)), architecture blueprints ([`docs/architecture.md`](docs/architecture.md)), and local PostgreSQL 16 container orchestration ([`docker-compose.yml`](docker-compose.yml)).
-- **Planned / In Development:** The core analysis engine, scanner adapters, worker queue, REST API, AI review service, GitHub integration, React dashboard, and evaluation harness described below represent target functionality defined in the system design blueprint.
+- **Implemented & Verified:**
+  - Repository foundation, environment configuration ([`.env.example`](.env.example)), PostgreSQL 16 Docker Compose setup ([`docker-compose.yml`](docker-compose.yml)), and Alembic migrations (`0001_initial_schema`–`0003_auth_login_states`).
+  - Modular monolith FastAPI backend (`backend/app/`) with GitHub OAuth & server-side sessions, GitHub App installation/repository/PR management, HMAC-verified webhook ingestion, transactional scan & finding lifecycle APIs, tenant isolation, and CSRF Origin protection.
+  - PostgreSQL-backed `JobWorker` (`FOR UPDATE SKIP LOCKED`) with lease heartbeats, cancellation propagation, grounded AI second-review pipeline, and fail-closed isolated Docker scanner execution (`docker/scanner/Dockerfile`, `DockerScannerRunner`, `SCANNER_EXECUTION_MODE=disabled` by default).
+- **Planned / In Progress:** React frontend dashboard and standalone evaluation harness CLI.
 
 ---
 
@@ -57,8 +60,6 @@ Sentinel addresses this with a planned **three-tier verification pipeline**:
 ## Target Architecture & Technology Stack
 
 Sentinel is designed as a **modular monolith** with clean ports and adapters at external boundaries, keeping business logic separated from third-party infrastructure.
-
-> **Scope Note:** The technology stack below describes the planned target implementation defined in the system design blueprint. Only the repository foundation, environment configuration templates, and local container orchestration have been implemented and verified so far.
 
 - **Backend:** Python 3.12, FastAPI, Pydantic v2, SQLAlchemy 2.0 (sync engine, psycopg 3), and Alembic migrations, managed with [`uv`](https://github.com/astral-sh/uv).
 - **Database & Job Queue:** PostgreSQL 16. The background job queue uses a dedicated `jobs` table claimed with `FOR UPDATE SKIP LOCKED`, providing transactional job enqueuing without requiring Redis.
@@ -155,7 +156,67 @@ Sentinel is developed as a portfolio MVP and security engineering prototype. It 
 
 ---
 
+## API Overview
+
+Interactive OpenAPI documentation is served at `/docs` and `/redoc`. Core endpoints are mounted at both root and `/api/v1`:
+
+- **Health:** `GET /healthz`, `GET /readyz`
+- **Auth & Sessions:** `GET /auth/github/login`, `GET /auth/github/callback`, `GET /me`, `POST /logout`, `POST /logout-all`
+- **GitHub App & Webhooks:** `GET /integrations/github/install`, `GET /integrations/github/callback`, `GET /integrations/github/installations`, `GET /integrations/github/installations/{id}/repositories`, `POST /integrations/github/installations/{id}/repositories/connect`, `POST /webhooks/github`
+- **Projects & Pull Requests:** `GET /projects`, `POST /projects`, `GET /projects/{id}`, `PATCH /projects/{id}`, `DELETE /projects/{id}`, `GET /projects/{id}/pulls`
+- **Scans & Findings:** `POST /projects/{id}/scans/manual`, `POST /projects/{id}/scans/pr`, `GET /projects/{id}/scans`, `GET /scans`, `GET /scans/{id}`, `POST /scans/{id}/cancel`, `GET /scans/{id}/findings`, `GET /projects/{id}/findings`, `GET /findings/{id}`, `PATCH /findings/{id}/status`, `GET /findings/{id}/history`
+
+---
+
+## Demo Workflow & Local Run
+
+1. **Start PostgreSQL 16** (or configure `DATABASE_URL` in `.env` from `.env.example`):
+   ```powershell
+   docker compose up -d postgres
+   ```
+2. **Apply database migrations** from `backend/`:
+   ```powershell
+   .\.venv\Scripts\python -m alembic upgrade head
+   ```
+3. **Build the isolated scanner image** (optional, required for `SCANNER_EXECUTION_MODE=docker`):
+   ```powershell
+   docker build -t sentinel-scanner:local -f docker/scanner/Dockerfile .
+   ```
+4. **Run the API, Worker, and Frontend**:
+   ```powershell
+   # Terminal 1 — FastAPI API
+   .\backend\.venv\Scripts\python -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8000
+
+   # Terminal 2 — Background JobWorker (set SCANNER_EXECUTION_MODE=docker in env when ready)
+   .\backend\.venv\Scripts\python -m app.worker
+
+   # Terminal 3 — React + Vite Frontend
+   npm.cmd --prefix frontend run dev
+   ```
+
+---
+
+## Screenshots
+
+- **Dashboard:** [docs/screenshots/dashboard.png](docs/screenshots/dashboard.png)
+- **Scan Detail & Findings:** [docs/screenshots/scan-detail.png](docs/screenshots/scan-detail.png)
+- **Finding Evidence & Triage:** [docs/screenshots/finding-detail.png](docs/screenshots/finding-detail.png)
+- **Pull Requests:** [docs/screenshots/pull-requests.png](docs/screenshots/pull-requests.png)
+
+---
+
+## Known Limitations
+
+- **External Credentials:** Live GitHub OAuth, GitHub App webhooks over HTTPS, and Anthropic/Gemini LLM calls require real credentials in `.env` (not included); automated E2E suites use controlled local HTTP test doubles.
+- **Scanner Default:** `SCANNER_EXECUTION_MODE` defaults to `disabled` (fail closed) and `DefaultScannerEngine.sandbox_available` defaults to `False` until explicitly configured for Docker execution.
+- **Evaluation Corpus:** The synthetic evaluation corpus (`backend/eval_fixtures/cases.json`) verifies deterministic rule matching and strict server-side AI grounding rejection on controlled fixtures; it does not measure real-world LLM recall across unseen repositories.
+
+---
+
 ## Documentation
 
 - [Architecture Overview](docs/architecture.md)
+- [Evaluation Methodology & Limitations](docs/evaluation.md)
+- [Staging & External Integration Readiness](docs/staging_readiness.md)
+- [Production Deployment & Backup/Recovery](docs/production_deployment.md)
 - [System Design & Implementation Blueprint (DOCX)](docs/Sentinel%20%E2%80%94%20System%20Design%20%26%20Implementation%20Blueprint.docx)
