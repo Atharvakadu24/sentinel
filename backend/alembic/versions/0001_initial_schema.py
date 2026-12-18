@@ -273,9 +273,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_scans_project_id", "scans", ["project_id"])
     op.create_index("ix_scans_project_created", "scans", ["project_id", "created_at"])
-    op.create_index(
-        "ix_scans_project_pr_sha", "scans", ["project_id", "pr_number", "head_sha"]
-    )
+    op.create_index("ix_scans_project_pr_sha", "scans", ["project_id", "pr_number", "head_sha"])
     op.create_index(
         "ix_scans_active_status",
         "scans",
@@ -392,9 +390,7 @@ def upgrade() -> None:
             server_default=sa.func.now(),
             nullable=False,
         ),
-        sa.UniqueConstraint(
-            "project_id", "fingerprint", name="uq_findings_project_fingerprint"
-        ),
+        sa.UniqueConstraint("project_id", "fingerprint", name="uq_findings_project_fingerprint"),
         sa.CheckConstraint(
             "source IN ('semgrep', 'gitleaks', 'ai')",
             name="ck_findings_source",
@@ -406,12 +402,8 @@ def upgrade() -> None:
     )
     op.create_index("ix_findings_project_id", "findings", ["project_id"])
     op.create_index("ix_findings_project_status", "findings", ["project_id", "status"])
-    op.create_index(
-        "ix_findings_project_last_seen", "findings", ["project_id", "last_seen_at"]
-    )
-    op.create_index(
-        "ix_findings_project_file_path", "findings", ["project_id", "file_path"]
-    )
+    op.create_index("ix_findings_project_last_seen", "findings", ["project_id", "last_seen_at"])
+    op.create_index("ix_findings_project_file_path", "findings", ["project_id", "file_path"])
 
     # 8. scan_findings
     op.create_table(
@@ -471,9 +463,7 @@ def upgrade() -> None:
     )
     op.create_index("ix_scan_findings_scan_id", "scan_findings", ["scan_id"])
     op.create_index("ix_scan_findings_finding_id", "scan_findings", ["finding_id"])
-    op.create_index(
-        "ix_scan_findings_scan_severity", "scan_findings", ["scan_id", "severity"]
-    )
+    op.create_index("ix_scan_findings_scan_severity", "scan_findings", ["scan_id", "severity"])
 
     # 9. finding_status_history
     op.create_table(
@@ -607,9 +597,7 @@ def upgrade() -> None:
         ),
     )
     op.create_index("ix_ai_reviews_owner_user_id", "ai_reviews", ["owner_user_id"])
-    op.create_index(
-        "ix_ai_reviews_owner_created", "ai_reviews", ["owner_user_id", "created_at"]
-    )
+    op.create_index("ix_ai_reviews_owner_created", "ai_reviews", ["owner_user_id", "created_at"])
 
 
 def downgrade() -> None:

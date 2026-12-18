@@ -196,18 +196,29 @@ class Settings(BaseSettings):
                     "Production startup failure: SCANNER_EXECUTION_MODE='host_unsafe' is prohibited in production"
                 )
 
-            # 5. Production must pin GITLEAKS_PATH to an explicit absolute executable path
-            gitleaks_path = self.GITLEAKS_PATH.strip()
-            if (
-                not gitleaks_path
-                or "\x00" in gitleaks_path
-                or "://" in gitleaks_path
-                or gitleaks_path.startswith(("//", "\\\\"))
-                or not Path(gitleaks_path).is_absolute()
-            ):
-                raise ValueError(
-                    "Production startup failure: GITLEAKS_PATH must be an explicit absolute path in production"
-                )
+            # 5. In non-Docker modes, production must pin GITLEAKS_PATH to an explicit absolute path.
+            # In docker mode, Gitleaks executes inside the pinned scanner container image, not on the host.
+            if self.SCANNER_EXECUTION_MODE != "docker":
+                gitleaks_path = self.GITLEAKS_PATH.strip()
+                if (
+                    not gitleaks_path
+                    or "\x00" in gitleaks_path
+                    or "://" in gitleaks_path
+                    or gitleaks_path.startswith(("//", "\\\\"))
+                    or not Path(gitleaks_path).is_absolute()
+                ):
+                    raise ValueError(
+                        "Production startup failure: GITLEAKS_PATH must be an explicit absolute path in production"
+                    )
+            else:
+                docker_bin = self.SCANNER_DOCKER_BIN.strip()
+                if (
+                    not docker_bin
+                    or "\x00" in docker_bin
+                    or "://" in docker_bin
+                    or docker_bin.startswith(("//", "\\\\"))
+                ):
+                    raise ValueError("Production startup failure: SCANNER_DOCKER_BIN is invalid")
 
             # 6. Validate configured GitHub webhook/app/OAuth secrets in production
             if self.GITHUB_WEBHOOK_SECRET is not None:

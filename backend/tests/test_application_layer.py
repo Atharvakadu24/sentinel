@@ -194,6 +194,45 @@ class TestCsrfAndSessionRevocation:
             )
             assert resp_cross_site.status_code == 403
 
+            # Missing Origin, Referer, and Sec-Fetch-Site rejected (fail-closed)
+            resp_missing_headers = client.post(
+                "/api/v1/projects",
+                json={"name": "evil-proj"},
+            )
+            assert resp_missing_headers.status_code == 403
+
+            # Sec-Fetch-Site: same-site without Origin/Referer rejected
+            resp_same_site = client.post(
+                "/api/v1/projects",
+                headers={"Sec-Fetch-Site": "same-site"},
+                json={"name": "evil-proj"},
+            )
+            assert resp_same_site.status_code == 403
+
+            # Invalid/null Origin rejected
+            resp_null_origin = client.post(
+                "/api/v1/projects",
+                headers={"Origin": "null"},
+                json={"name": "evil-proj"},
+            )
+            assert resp_null_origin.status_code == 403
+
+            # Sec-Fetch-Site: same-origin without Origin/Referer succeeds
+            resp_same_origin = client.post(
+                "/api/v1/projects",
+                headers={"Sec-Fetch-Site": "same-origin"},
+                json={"name": "same-origin-proj"},
+            )
+            assert resp_same_origin.status_code == 201
+
+            # Allowed Referer succeeds
+            resp_referer_ok = client.post(
+                "/api/v1/projects",
+                headers={"Referer": "http://localhost:5173/projects"},
+                json={"name": "referer-proj"},
+            )
+            assert resp_referer_ok.status_code == 201
+
             # Allowed FRONTEND_ORIGIN succeeds
             resp_ok = client.post(
                 "/api/v1/projects",

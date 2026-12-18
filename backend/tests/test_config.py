@@ -172,7 +172,7 @@ class TestSettings:
                     GITLEAKS_PATH=bad_path,
                 )
 
-        # Default bare "gitleaks" must also fail in production
+        # Default bare "gitleaks" must also fail in production when not using docker mode
         with pytest.raises(
             ValidationError,
             match="GITLEAKS_PATH must be an explicit absolute path in production",
@@ -183,6 +183,35 @@ class TestSettings:
                 SECRET_KEY=valid_key,
                 SESSION_SECRET=valid_key,
                 FINGERPRINT_KEY=valid_key,
+            )
+
+    def test_production_allows_default_gitleaks_path_in_docker_mode(self) -> None:
+        valid_key = SecretStr("0123456789abcdef0123456789abcdef")
+        settings = Settings(
+            APP_ENV="production",
+            AI_DEBUG_LOG=False,
+            SECRET_KEY=valid_key,
+            SESSION_SECRET=valid_key,
+            FINGERPRINT_KEY=valid_key,
+            SCANNER_EXECUTION_MODE="docker",
+        )
+        assert settings.SCANNER_EXECUTION_MODE == "docker"
+        assert settings.GITLEAKS_PATH == "gitleaks"
+
+    def test_production_rejects_host_unsafe_even_with_absolute_gitleaks_path(self) -> None:
+        valid_key = SecretStr("0123456789abcdef0123456789abcdef")
+        with pytest.raises(
+            ValidationError,
+            match="SCANNER_EXECUTION_MODE='host_unsafe' is prohibited in production",
+        ):
+            Settings(
+                APP_ENV="production",
+                AI_DEBUG_LOG=False,
+                SECRET_KEY=valid_key,
+                SESSION_SECRET=valid_key,
+                FINGERPRINT_KEY=valid_key,
+                SCANNER_EXECUTION_MODE="host_unsafe",
+                GITLEAKS_PATH=os.path.abspath("/usr/local/bin/gitleaks"),
             )
 
     def test_default_enable_dev_unauthenticated_scans_is_false(self) -> None:

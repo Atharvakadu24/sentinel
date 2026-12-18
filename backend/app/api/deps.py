@@ -83,6 +83,15 @@ def _verify_cookie_csrf_origin(request: Request, settings: Settings) -> None:
                 status_code=status.HTTP_403_FORBIDDEN,
                 detail="Request Referer is not permitted for cookie-authenticated mutation",
             )
+        return
+
+    if sec_fetch_site == "same-origin":
+        return
+
+    raise HTTPException(
+        status_code=status.HTTP_403_FORBIDDEN,
+        detail="Missing Origin, Referer, or same-origin Sec-Fetch-Site header for cookie-authenticated mutation",
+    )
 
 
 def get_current_session(

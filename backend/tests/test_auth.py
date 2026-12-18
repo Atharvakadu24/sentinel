@@ -325,7 +325,10 @@ class TestLogoutEndpoint:
         raw_token, session_record = create_test_session(db_session, sample_user)
         client = client_factory(cookies={"sentinel_session": raw_token})
 
-        resp = client.post("/api/v1/logout")
+        resp = client.post(
+            "/api/v1/logout",
+            headers={"Sec-Fetch-Site": "same-origin"},
+        )
         assert resp.status_code == 204
         assert resp.content == b""
 
@@ -635,7 +638,10 @@ class TestGitHubOAuthLoginFlow:
             assert me_resp.json()["github_user_id"] == 9001
 
             # Logout revokes DB session and clears access
-            logout_resp = client.post("/logout")
+            logout_resp = client.post(
+                "/logout",
+                headers={"Sec-Fetch-Site": "same-origin"},
+            )
             assert logout_resp.status_code == 204
             assert client.get("/me").status_code == 401
 
@@ -1004,7 +1010,10 @@ class TestGitHubOAuthLoginFlow:
             assert all(s.revoked_at is None for s in sessions)
 
             # Logging out Device B revokes only Device B; Device A stays authenticated
-            logout_b = client_b.post("/logout")
+            logout_b = client_b.post(
+                "/logout",
+                headers={"Sec-Fetch-Site": "same-origin"},
+            )
             assert logout_b.status_code == 204
             assert logout_b.headers.get("cache-control") == "no-store"
             assert (
