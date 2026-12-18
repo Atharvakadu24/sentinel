@@ -1,5 +1,7 @@
 # Sentinel — AI-Powered Code Review & Security Platform
 
+[![CI](https://github.com/Atharvakadu24/sentinel/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Atharvakadu24/sentinel/actions/workflows/ci.yml)
+
 Sentinel is a code review and security triage platform designed for pull-request workflows. It combines a fast, deterministic static analysis layer (Semgrep and Gitleaks) with a constrained, evidence-grounded LLM second reviewer to deliver actionable, high-signal feedback directly to developers.
 
 ---
@@ -210,6 +212,17 @@ Interactive OpenAPI documentation is served at `/docs` and `/redoc`. Core endpoi
 - **External Credentials:** Live GitHub OAuth, GitHub App webhooks over HTTPS, and Anthropic/Gemini LLM calls require real credentials in `.env` (not included); automated E2E suites use controlled local HTTP test doubles.
 - **Scanner Default:** `SCANNER_EXECUTION_MODE` defaults to `disabled` (fail closed) and `DefaultScannerEngine.sandbox_available` defaults to `False` until explicitly configured for Docker execution.
 - **Evaluation Corpus:** The synthetic evaluation corpus (`backend/eval_fixtures/cases.json`) verifies deterministic rule matching and strict server-side AI grounding rejection on controlled fixtures; it does not measure real-world LLM recall across unseen repositories.
+
+---
+
+## Continuous Integration
+
+Sentinel runs automated offline CI via [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on pushes and pull requests targeting `main` with least-privilege `contents: read` permissions and zero external secrets or service calls.
+
+- **Offline CI — Backend (`backend/`):** `uv sync --frozen --extra dev`, `ruff check backend`, `ruff format --check backend`, strict `mypy --config-file backend/pyproject.toml backend/app`, and `pytest backend/tests -m "not docker and not postgres" -q` (unit and API/worker integration tests using local SQLite and HTTP test doubles with `SCANNER_EXECUTION_MODE=disabled` and `AI_ENABLED=false`).
+- **Offline CI — Frontend (`frontend/`):** `npm ci`, `npm run typecheck`, `npm test` (Vitest), and `npm run build` (Vite production bundle).
+- **Service-Dependent Verification (Excluded from Offline CI):** PostgreSQL 16 integration tests (`-m postgres`), live Docker scanner tests, Worker/Full-stack Docker E2E (`-m docker`), Playwright browser E2E, live GitHub App OAuth/webhook deliveries, and live LLM calls are intentionally excluded from offline CI and remain environment/staging verification extensions.
+- **Inspecting CI Results:** View workflow runs and logs in the GitHub Actions tab at <https://github.com/Atharvakadu24/sentinel/actions/workflows/ci.yml>.
 
 ---
 
