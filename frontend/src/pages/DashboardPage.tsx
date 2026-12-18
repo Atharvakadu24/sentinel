@@ -3,7 +3,7 @@ import { useQuery } from "@tanstack/react-query";
 import { Activity, ArrowRight, FolderGit2, ShieldAlert } from "lucide-react";
 import { api } from "@/lib/api";
 import { formatDurationMs, formatRelativeTime } from "@/lib/utils";
-import { FindingStatusBadge, ScanStatusBadge } from "@/components/ui/Badge";
+import { FindingStatusBadge, ReportStatusBadge, ScanStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { PageTransition } from "@/components/ui/Motion";
@@ -208,8 +208,9 @@ export function DashboardPage() {
                           className="flex items-center justify-between px-5 py-3 text-xs transition-colors hover:bg-zinc-800/40"
                         >
                           <div className="min-w-0 space-y-1">
-                            <div className="flex items-center gap-2">
+                            <div className="flex flex-wrap items-center gap-2">
                               <ScanStatusBadge status={scan.status} />
+                              {scan.pr && <ReportStatusBadge status={scan.report_status} />}
                               <span className="font-mono text-zinc-200">
                                 {scan.trigger === "pull_request" && scan.pr
                                   ? `PR #${scan.pr.number}`

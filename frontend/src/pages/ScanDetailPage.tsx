@@ -8,6 +8,7 @@ import { formatDurationMs, formatRelativeTime } from "@/lib/utils";
 import {
   Badge,
   FindingStatusBadge,
+  ReportStatusBadge,
   ScanStatusBadge,
   SeverityBadge,
 } from "@/components/ui/Badge";
@@ -98,10 +99,13 @@ export function ScanDetailPage() {
               <ScanStatusBadge status={scan.status} />
               <Badge variant="outline">{scan.trigger}</Badge>
               {scan.pr && (
-                <Badge variant="default">
-                  PR #{scan.pr.number}
-                  {scan.pr.head_sha ? ` · ${scan.pr.head_sha.slice(0, 7)}` : ""}
-                </Badge>
+                <>
+                  <Badge variant="default">
+                    PR #{scan.pr.number}
+                    {scan.pr.head_sha ? ` · ${scan.pr.head_sha.slice(0, 7)}` : ""}
+                  </Badge>
+                  <ReportStatusBadge status={scan.report_status} />
+                </>
               )}
             </div>
             <p className="mt-1 text-xs text-slate-400">
@@ -139,6 +143,18 @@ export function ScanDetailPage() {
 
       {cancelMutation.isError && <ErrorAlert error={cancelMutation.error} />}
 
+      {scan.status === "partial" && (
+        <div
+          role="status"
+          className="rounded-lg border border-amber-500/30 bg-amber-950/25 p-4 text-xs text-amber-200"
+        >
+          <p className="font-semibold text-amber-100">Partial Analysis</p>
+          <p className="mt-1 text-amber-300/90">
+            One or more scanner or AI review components were incomplete. Findings below reflect completed components only.
+          </p>
+        </div>
+      )}
+
       {scan.error && (
         <div className="rounded-xl border border-rose-500/30 bg-rose-950/30 p-4 text-xs text-rose-200">
           <p className="font-mono font-semibold text-rose-100">{scan.error.code}</p>
@@ -174,10 +190,10 @@ export function ScanDetailPage() {
         </Card>
         <Card>
           <CardContent className="p-4">
-            <p className="text-xs text-slate-400">PR Report Status</p>
-            <p className="mt-1 font-mono text-sm font-medium text-slate-200">
-              {scan.report_status}
-            </p>
+            <p className="text-xs text-zinc-400">PR Report Status</p>
+            <div className="mt-2">
+              <ReportStatusBadge status={scan.report_status} />
+            </div>
           </CardContent>
         </Card>
       </div>

@@ -265,4 +265,125 @@ describe("Sentinel Frontend & API Integration", () => {
       reason: "Controlled internal input",
     });
   });
+
+  it("renders partial-analysis notice, PR report badge, and cancels active scans", async () => {
+    const scanId = "55555555-5555-5555-5555-555555555555";
+    const projectId = "33333333-3333-3333-3333-333333333333";
+    const baseScan = {
+      id: scanId,
+      project_id: projectId,
+      trigger: "pull_request",
+      status: "running",
+      pr: { number: 19, head_sha: "b".repeat(40), title: "Update auth" },
+      components: null,
+      files_summary: [{ path: "app/auth.py", byte_size: 120, scanned: true, skip_reason: null }],
+      counts: { findings: 1, critical: 0, high: 1, medium: 0, low: 0, info: 0 },
+      report_status: "pending",
+      error: null,
+      queued_at: "2026-12-03T10:00:00Z",
+      started_at: "2026-12-03T10:00:01Z",
+      finished_at: null,
+      duration_ms: null,
+    };
+
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/me")) return jsonResponse(TEST_USER);
+      if (url.endsWith(`/scans/${scanId}/cancel`) && init?.method === "POST") {
+        return jsonResponse({ ...baseScan, status: "canceled", report_status: "not_applicable" });
+      }
+      if (url.endsWith(`/scans/${scanId}`)) {
+        return jsonResponse(baseScan);
+      }
+      if (url.includes(`/scans/${scanId}/findings`)) {
+        return jsonResponse({ items: [], total: 0, limit: 50, offset: 0 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const user = userEvent.setup();
+    renderApp([`/scans/${scanId}`]);
+
+    expect(await screen.findByText(/PR #19/)).toBeInTheDocument();
+    expect(screen.getAllByText("PR report: pending").length).toBeGreaterThanOrEqual(1);
+    const cancelBtn = screen.getByRole("button", { name: /Cancel Scan/i });
+    await user.click(cancelBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText("canceled")).toBeInTheDocument();
+    });
+    expect(
+      fetchSpy.mock.calls.some(([u, i]) => String(u).endsWith(`/scans/${scanId}/cancel`) && i?.method === "POST")
+    ).toBe(true);
+  });
+
+  it("filters scans and displays PR report status on ScansPage", async () => {
+    vi.spyOn(globalThis, "fetch").mockImplementation(async (input) => {
+      const url = String(input);
+      if (url.endsWith("/me")) return jsonResponse(TEST_USER);
+      if (url.includes("/scans?")) {
+        if (url.includes("status=partial")) {
+          return jsonResponse({
+            items: [
+              {
+                id: "66666666-6666-6666-6666-666666666666",
+                project_id: "33333333-3333-3333-3333-333333333333",
+                trigger: "pull_request",
+                status: "partial",
+                pr: { number: 21, head_sha: "c".repeat(40), title: "Partial check" },
+                counts: { findings: 2 },
+                report_status: "published",
+                error: null,
+                queued_at: "2026-12-03T10:00:00Z",
+                started_at: "2026-12-03T10:00:01Z",
+                finished_at: "2026-12-03T10:00:04Z",
+                duration_ms: 3000,
+                created_at: "2026-12-03T10:00:00Z",
+              },
+            ],
+            total: 1,
+            limit: 20,
+            offset: 0,
+          });
+        }
+        return jsonResponse({ items: [], total: 0, limit: 20, offset: 0 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const user = userEvent.setup();
+    renderApp(["/scans"]);
+
+    expect(await screen.findByText("No scans found")).toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText(/Filter scans by status/i), "partial");
+    expect(await screen.findByText("PR report: published")).toBeInTheDocument();
+    expect(screen.getByText(/PR #21/)).toBeInTheDocument();
+  });
+
+  it("displays account details and revokes all sessions on SettingsPage", async () => {
+    const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+      const url = String(input);
+      if (url.endsWith("/me")) return jsonResponse(TEST_USER);
+      if (url.endsWith("/integrations/github/installations")) {
+        return jsonResponse({ items: [], total: 0 });
+      }
+      if (url.endsWith("/logout-all") && init?.method === "POST") {
+        return new Response(null, { status: 204 });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    });
+
+    const user = userEvent.setup();
+    renderApp(["/settings"]);
+
+    const matches = await screen.findAllByText("@alice-sec");
+    expect(matches.length).toBeGreaterThanOrEqual(1);
+    await user.click(screen.getByRole("button", { name: /Revoke all sessions/i }));
+
+    await waitFor(() => {
+      expect(
+        fetchSpy.mock.calls.some(([u, i]) => String(u).endsWith("/logout-all") && i?.method === "POST")
+      ).toBe(true);
+    });
+  });
 });
