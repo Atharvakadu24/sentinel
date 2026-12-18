@@ -421,7 +421,7 @@ def validate_and_ground_file_review(
             severity = FindingSeverity(claim.severity_suggested)
 
         # AI confidence is capped at medium
-        if claim.confidence == "high":
+        if str(claim.confidence) == "high":
             confidence = FindingConfidence.MEDIUM
             if capped_from is None:
                 capped_from = {}

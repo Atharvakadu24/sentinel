@@ -239,34 +239,35 @@ def _create_windows_job_object() -> Any:
     Returns:
         Pointer-sized job handle or None if creation/configuration fails.
     """
-    if sys.platform != "win32" or _k32 is None:
-        return None
-    try:
-        from ctypes import wintypes
+    if sys.platform == "win32" and _k32 is not None:
+        try:
+            import ctypes
+            from ctypes import wintypes
 
-        h_job = _k32.CreateJobObjectW(None, None)
-        if not h_job:
-            err = _k32.GetLastError()
-            logger.error("Failed to create Windows Job Object: WinError %d", err)
-            return None
+            h_job = _k32.CreateJobObjectW(None, None)
+            if not h_job:
+                err = _k32.GetLastError()
+                logger.error("Failed to create Windows Job Object: WinError %d", err)
+                return None
 
-        info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
-        info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
-        success = _k32.SetInformationJobObject(
-            wintypes.HANDLE(h_job),
-            _JobObjectExtendedLimitInformation,
-            ctypes.byref(info),
-            ctypes.sizeof(info),
-        )
-        if not success:
-            err = _k32.GetLastError()
-            logger.error("Failed to configure Windows Job Object limit flags: WinError %d", err)
-            _k32.CloseHandle(wintypes.HANDLE(h_job))
+            info = _JOBOBJECT_EXTENDED_LIMIT_INFORMATION()
+            info.BasicLimitInformation.LimitFlags = _JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+            success = _k32.SetInformationJobObject(
+                wintypes.HANDLE(h_job),
+                _JobObjectExtendedLimitInformation,
+                ctypes.byref(info),
+                ctypes.sizeof(info),
+            )
+            if not success:
+                err = _k32.GetLastError()
+                logger.error("Failed to configure Windows Job Object limit flags: WinError %d", err)
+                _k32.CloseHandle(wintypes.HANDLE(h_job))
+                return None
+            return h_job
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Exception creating Windows Job Object: %s", exc)
             return None
-        return h_job
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Exception creating Windows Job Object: %s", exc)
-        return None
+    return None
 
 
 def _assign_process_to_job(job_handle: Any, proc: subprocess.Popen[bytes]) -> bool:
@@ -310,60 +311,60 @@ def _resume_windows_process(proc: subprocess.Popen[bytes]) -> bool:
     Returns:
         True if process threads were successfully resumed, False otherwise.
     """
-    if sys.platform != "win32" or _k32 is None:
-        return True
+    if sys.platform == "win32" and _k32 is not None:
+        import ctypes
+        from ctypes import wintypes
 
-    from ctypes import wintypes
-
-    raw_handle = getattr(proc, "_handle", None)
-    if raw_handle is None:
-        return False
-
-    # Primary strategy: NtResumeProcess from ntdll
-    if _ntdll and hasattr(_ntdll, "NtResumeProcess"):
-        try:
-            h_proc = wintypes.HANDLE(int(raw_handle))
-            status = _ntdll.NtResumeProcess(h_proc)
-            if status == 0:  # STATUS_SUCCESS
-                return True
-            logger.warning(
-                "NtResumeProcess failed for process %d with NTSTATUS 0x%08X",
-                proc.pid,
-                status & 0xFFFFFFFF,
-            )
-        except Exception as exc:  # noqa: BLE001
-            logger.debug("NtResumeProcess exception for process %d: %s", proc.pid, exc)
-
-    # Fallback strategy: Win32 CreateToolhelp32Snapshot + OpenThread + ResumeThread
-    try:
-        h_snap = _k32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
-        if not h_snap or h_snap == wintypes.HANDLE(-1).value:
+        raw_handle = getattr(proc, "_handle", None)
+        if raw_handle is None:
             return False
 
-        te = _THREADENTRY32()
-        te.dwSize = ctypes.sizeof(_THREADENTRY32)
-        resumed_any = False
-        try:
-            if _k32.Thread32First(h_snap, ctypes.byref(te)):
-                while True:
-                    if te.th32OwnerProcessID == proc.pid:
-                        ht = _k32.OpenThread(_THREAD_SUSPEND_RESUME, False, te.th32ThreadID)
-                        if ht:
-                            try:
-                                prev_count = _k32.ResumeThread(ht)
-                                if prev_count != 0xFFFFFFFF:
-                                    resumed_any = True
-                            finally:
-                                _k32.CloseHandle(ht)
-                    if not _k32.Thread32Next(h_snap, ctypes.byref(te)):
-                        break
-        finally:
-            _k32.CloseHandle(h_snap)
+        # Primary strategy: NtResumeProcess from ntdll
+        if _ntdll and hasattr(_ntdll, "NtResumeProcess"):
+            try:
+                h_proc = wintypes.HANDLE(int(raw_handle))
+                status = _ntdll.NtResumeProcess(h_proc)
+                if status == 0:  # STATUS_SUCCESS
+                    return True
+                logger.warning(
+                    "NtResumeProcess failed for process %d with NTSTATUS 0x%08X",
+                    proc.pid,
+                    status & 0xFFFFFFFF,
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("NtResumeProcess exception for process %d: %s", proc.pid, exc)
 
-        return resumed_any
-    except Exception as exc:  # noqa: BLE001
-        logger.error("Failed to resume threads for process %d: %s", proc.pid, exc)
-        return False
+        # Fallback strategy: Win32 CreateToolhelp32Snapshot + OpenThread + ResumeThread
+        try:
+            h_snap = _k32.CreateToolhelp32Snapshot(_TH32CS_SNAPTHREAD, 0)
+            if not h_snap or h_snap == wintypes.HANDLE(-1).value:
+                return False
+
+            te = _THREADENTRY32()
+            te.dwSize = ctypes.sizeof(_THREADENTRY32)
+            resumed_any = False
+            try:
+                if _k32.Thread32First(h_snap, ctypes.byref(te)):
+                    while True:
+                        if te.th32OwnerProcessID == proc.pid:
+                            ht = _k32.OpenThread(_THREAD_SUSPEND_RESUME, False, te.th32ThreadID)
+                            if ht:
+                                try:
+                                    prev_count = _k32.ResumeThread(ht)
+                                    if prev_count != 0xFFFFFFFF:
+                                        resumed_any = True
+                                finally:
+                                    _k32.CloseHandle(ht)
+                        if not _k32.Thread32Next(h_snap, ctypes.byref(te)):
+                            break
+            finally:
+                _k32.CloseHandle(h_snap)
+
+            return resumed_any
+        except Exception as exc:  # noqa: BLE001
+            logger.error("Failed to resume threads for process %d: %s", proc.pid, exc)
+            return False
+    return True
 
 
 def _close_windows_job_object(job_handle: Any) -> bool:
