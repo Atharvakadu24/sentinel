@@ -75,7 +75,7 @@ When a scan is triggered (via PR webhook or manual multi-file upload):
 1. **Transactional Enqueue:** A `scans` row (`status=queued`) and a `jobs` row are inserted in a single database transaction.
 2. **Job Claiming:** A worker claims the job with a lease (`FOR UPDATE SKIP LOCKED`) and updates scan status to `running`.
 3. **Source Fetching & Isolation:** Changed files are written to an isolated temporary directory (`/tmp/sentinel/...`) under randomized file handles (e.g. `f0001.py`). Repository code is never executed.
-4. **Deterministic Analysis:** Semgrep and Gitleaks run as sandboxed subprocesses with CPU, memory, and wall-clock limits. Snippets are reconstructed from Sentinel's copy of the files with secrets redacted.
+4. **Deterministic Analysis (`DockerScannerRunner`):** Semgrep and Gitleaks execute inside ephemeral, single-shot Docker containers (`SCANNER_EXECUTION_MODE=disabled` by default, failing closed without host fallback) enforcing `--network=none`, `--read-only` root filesystem (with read-only source/rules mounts and bounded `/tmp` tmpfs), non-root UID/GID `10001:10001`, `--cap-drop=ALL`, `--security-opt=no-new-privileges:true`, and resource limits (`1.0` CPU, `512m` memory, `64` PIDs). Snippets are reconstructed from Sentinel's copy of the files with secrets redacted.
 5. **Diff Mapping:** Hunks from GitHub PR diffs are parsed into added-line sets to determine whether findings fall `in_diff`.
 6. **Bounded AI Review:** If enabled and within quota, the top-ranked changed files are provided to the LLM inside delimited windows with explicit line prefixes (`L123| code`).
 7. **Grounding & Validation:**

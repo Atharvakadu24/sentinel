@@ -124,9 +124,9 @@ docker compose down
 
 ---
 
-## Planned Capabilities
+## Core Capabilities
 
-The platform capabilities planned in the system design blueprint include:
+Sentinel implements the following platform capabilities:
 
 - **Core Analysis & Fingerprinting:** Canonical Pydantic finding schema, unified diff hunk parser, and stable `v1` SHA-256 fingerprinting that excludes volatile line numbers.
 - **Deterministic Scanner Subprocesses:** Sandboxed execution adapters for Semgrep and Gitleaks with timeouts, memory caps, and secret redaction.
@@ -139,16 +139,15 @@ The platform capabilities planned in the system design blueprint include:
 
 ---
 
-## Testing & Evaluation Approach (Planned)
+## Testing & Evaluation Approach
 
 Sentinel's architecture prioritizes measurable verification and reproducibility:
 
-- **Unit & Integration Tests:** Planned test coverage across canonical schema normalization, diff parsing algorithms, the `v1` fingerprint engine, tenant isolation boundaries, and scanner subprocess adapters.
-- **Evaluation Harness & Labeled Corpus:** A planned CLI harness designed to run over a curated corpus of vulnerable and safe code samples. The harness will report:
-  - Scanner-only vs. Scanner + AI precision and recall.
-  - Evidence localization accuracy.
-  - AI claim validity rate (valid grounded claims vs. ungrounded rejections).
-  - Schema error and retry rates.
+- **Unit, Integration & E2E Suites:** Offline unit/API/worker suites, PostgreSQL 16 integration tests (`-m postgres`), live Docker container isolation tests (`-m docker`), Vitest frontend integration tests, and Playwright Chromium E2E against PostgreSQL and Docker.
+- **Evaluation Harness & Labeled Corpus:** A CLI harness (`python -m app.eval`) running over a curated synthetic corpus (`backend/eval_fixtures/cases.json`) to measure:
+  - Deterministic scanner precision, recall, and F1 (`--mode docker`).
+  - AI claim grounding validity rate (`--mode grounding-only` or `--mode docker`) and rejection reasons.
+  - Schema validation failures on malformed or extra-field LLM payloads.
 
 ---
 
