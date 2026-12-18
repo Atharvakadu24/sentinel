@@ -1,0 +1,81 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend Quality & Offline Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      SCANNER_EXECUTION_MODE: disabled
+      AI_ENABLED: "false"
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python and uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          python-version: "3.12"
+          enable-cache: true
+          cache-dependency-glob: "backend/uv.lock"
+
+      - name: Install backend dependencies
+        working-directory: backend
+        run: uv sync --frozen --extra dev
+
+      - name: Run Ruff lint
+        run: uv --project backend run ruff check backend
+
+      - name: Run Ruff format check
+        run: uv --project backend run ruff format --check backend
+
+      - name: Run strict MyPy
+        run: uv --project backend run mypy --config-file backend/pyproject.toml backend/app
+
+      - name: Run offline pytest suite
+        run: uv --project backend run pytest backend/tests -m "not docker and not postgres" -q
+
+  frontend:
+    name: Frontend Typecheck, Tests & Build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "frontend/package-lock.json"
+
+      - name: Install frontend dependencies
+        run: npm ci
+
+      - name: Run TypeScript typecheck
+        run: npm run typecheck
+
+      - name: Run Vitest unit tests
+        run: npm test
+
+      - name: Build production bundle
+        run: npm run build

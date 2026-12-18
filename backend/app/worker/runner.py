@@ -49,6 +49,10 @@ from app.services.job_service import (
     renew_job_lease,
     sanitize_failure_message,
 )
+from app.services.pr_review_publisher import (
+    publish_pr_review_summary,
+    recover_pending_pr_reports,
+)
 from app.services.scan_service import (
     MAX_FILE_BYTES,
     MAX_FILES_COUNT,
@@ -487,6 +491,29 @@ class JobWorker:
                 sanitize_failure_message(str(exc)),
             )
             return []
+
+    def recover_pending_pr_reports(
+        self,
+        *,
+        limit: int = 10,
+        now: datetime | None = None,
+    ) -> int:
+        """Retry bounded transient PR comment publishing failures without re-running scans."""
+        try:
+            results = recover_pending_pr_reports(
+                session_factory=self.session_factory,
+                github_client_factory=self._github_client_factory,
+                limit=limit,
+                now=now,
+            )
+            return sum(1 for r in results if r.status == "published")
+        except Exception as exc:  # noqa: BLE001
+            logger.warning(
+                "Worker %s PR report recovery failed: %s",
+                self.worker_id,
+                sanitize_failure_message(str(exc)),
+            )
+            return 0
 
     def run_once(
         self,
@@ -1278,6 +1305,25 @@ class JobWorker:
                     logger.info("Job %s completed successfully", job_id)
                 else:
                     logger.warning("Job %s completed with partial results", job_id)
+
+                if (
+                    completed_job.scan is not None
+                    and completed_job.scan.pr_number is not None
+                    and completed_job.scan.report_status == "pending"
+                ):
+                    try:
+                        publish_pr_review_summary(
+                            session_factory=self.session_factory,
+                            scan_id=completed_job.scan.id,
+                            github_client_factory=self._github_client_factory,
+                        )
+                    except Exception as pub_exc:  # noqa: BLE001
+                        logger.warning(
+                            "PR summary publish error for scan=%s: %s",
+                            completed_job.scan.id,
+                            sanitize_failure_message(str(pub_exc)),
+                        )
+
                 return completed_job
 
             except (JobOwnershipError, JobInvalidStateError, JobNotFoundError):
@@ -1377,6 +1423,7 @@ class JobWorker:
                 or (current_mono - self._last_reap_mono) >= self.reaper_interval_sec
             ):
                 reaped = self.reap_expired_jobs()
+                self.recover_pending_pr_reports()
                 self._last_reap_mono = current_mono
                 if reaped:
                     logger.info(

@@ -39,6 +39,8 @@ logger = logging.getLogger("sentinel.github.client")
 DEFAULT_GITHUB_API_VERSION = "2022-11-28"
 DEFAULT_PER_PAGE = 100
 DEFAULT_MAX_PAGES = 100
+MAX_COMMENT_PAGES = 20
+MAX_PR_COMMENT_BODY_CHARS = 65_000
 DEFAULT_MAX_API_RESPONSE_BYTES = 10 * 1024 * 1024
 MAX_ERROR_RESPONSE_BYTES = 64 * 1024
 TOKEN_REFRESH_MARGIN = timedelta(seconds=60)
@@ -305,6 +307,17 @@ class GitHubFileContent:
     sha: str | None
     content: bytes | None
     skip_reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class GitHubIssueCommentInfo:
+    """Validated metadata for a GitHub issue / pull request comment."""
+
+    id: int
+    body: str
+    html_url: str | None = None
+    user_login: str | None = None
+    user_type: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -630,6 +643,7 @@ class GitHubOAuthClient:
         on_unauthorized: Callable[[str], None] | None = None,
         allow_404_return_none: bool = False,
         max_response_bytes: int = DEFAULT_MAX_API_RESPONSE_BYTES,
+        json_body: dict[str, Any] | None = None,
     ) -> _BufferedResponse | None:
         """Execute HTTP request with bounded streaming, transient retry, and single-shot 401 refresh."""
         refreshed_on_401 = False
@@ -640,7 +654,10 @@ class GitHubOAuthClient:
             headers = {"Authorization": f"Bearer {bearer}"}
 
             try:
-                with self._client.stream(method, url, headers=headers) as stream_resp:
+                stream_kwargs: dict[str, Any] = {"headers": headers}
+                if json_body is not None:
+                    stream_kwargs["json"] = json_body
+                with self._client.stream(method, url, **stream_kwargs) as stream_resp:
                     response = self._read_bounded_response(
                         stream_resp, max_bytes=max_response_bytes
                     )
@@ -954,6 +971,7 @@ class GitHubAppClient(GitHubOAuthClient):
         self._token_lock = threading.Lock()
         self._token_cache: dict[int, _CachedInstallationToken] = {}
         self._refresh_locks: dict[int, threading.Lock] = {}
+        self._app_bot_login_cache: str | None = None
 
     def __repr__(self) -> str:
         return f"GitHubAppClient(app_id={self.app_id!r}, base_url={self.base_url!r})"
@@ -1081,15 +1099,28 @@ class GitHubAppClient(GitHubOAuthClient):
                 )
                 return self._token_cache[installation_id].token
 
-    def _installation_get(self, installation_id: int, url: str) -> _BufferedResponse:
-        resp = self._request_with_retry(
-            "GET",
+    def _installation_request(
+        self,
+        method: str,
+        installation_id: int,
+        url: str,
+        *,
+        json_body: dict[str, Any] | None = None,
+        allow_404_return_none: bool = False,
+    ) -> _BufferedResponse | None:
+        return self._request_with_retry(
+            method,
             url,
             token_provider=lambda: self.get_installation_token(installation_id),
             on_unauthorized=lambda used_tok: self._invalidate_installation_token(
                 installation_id, used_tok
             ),
+            allow_404_return_none=allow_404_return_none,
+            json_body=json_body,
         )
+
+    def _installation_get(self, installation_id: int, url: str) -> _BufferedResponse:
+        resp = self._installation_request("GET", installation_id, url)
         assert resp is not None
         return resp
 
@@ -1575,3 +1606,183 @@ class GitHubAppClient(GitHubOAuthClient):
             content=decoded,
             skip_reason=None,
         )
+
+    def _parse_issue_comment(self, item: Any) -> GitHubIssueCommentInfo:
+        if not isinstance(item, dict):
+            raise GitHubClientError("Unexpected issue comment entry in GitHub response")
+        raw_id = item.get("id")
+        if isinstance(raw_id, bool) or not isinstance(raw_id, int) or raw_id <= 0:
+            raise GitHubClientError("Issue comment missing valid numeric 'id'")
+        raw_body = item.get("body")
+        if not isinstance(raw_body, str):
+            raise GitHubClientError("Issue comment missing string 'body'")
+        html_url = item.get("html_url")
+        user_obj = item.get("user")
+        user_login = (
+            user_obj.get("login")
+            if isinstance(user_obj, dict) and isinstance(user_obj.get("login"), str)
+            else None
+        )
+        user_type = (
+            user_obj.get("type")
+            if isinstance(user_obj, dict) and isinstance(user_obj.get("type"), str)
+            else None
+        )
+        return GitHubIssueCommentInfo(
+            id=raw_id,
+            body=raw_body,
+            html_url=html_url if isinstance(html_url, str) else None,
+            user_login=user_login,
+            user_type=user_type,
+        )
+
+    def get_authenticated_app_bot_login(self) -> str | None:
+        """Resolve the authenticated GitHub App's bot login (e.g. '<slug>[bot]') via GET /app."""
+        if self._app_bot_login_cache is not None:
+            return self._app_bot_login_cache
+        resp = self._request_with_retry(
+            "GET",
+            "/app",
+            token_provider=self._create_app_jwt,
+        )
+        assert resp is not None
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise GitHubClientError("Malformed JSON in GET /app response") from exc
+        if not isinstance(data, dict):
+            raise GitHubClientError("Unexpected GET /app response structure")
+        slug = data.get("slug")
+        if not isinstance(slug, str) or not slug.strip():
+            return None
+        bot_login = f"{slug.strip()}[bot]"
+        self._app_bot_login_cache = bot_login
+        return bot_login
+
+    def list_issue_comments(
+        self,
+        installation_id: int,
+        repo_full_name: str,
+        issue_number: int,
+        *,
+        max_pages: int = MAX_COMMENT_PAGES,
+    ) -> list[GitHubIssueCommentInfo]:
+        """List issue/PR comments across paginated GitHub API responses."""
+        if installation_id <= 0:
+            raise GitHubValidationError("installation_id must be positive", status_code=None)
+        if issue_number <= 0:
+            raise GitHubValidationError("issue_number must be positive", status_code=None)
+        owner, repo = _split_full_name(repo_full_name)
+
+        comments: list[GitHubIssueCommentInfo] = []
+        next_url: str | None = (
+            f"/repos/{owner}/{repo}/issues/{issue_number}/comments?per_page={DEFAULT_PER_PAGE}"
+        )
+        pages = 0
+        while next_url is not None and pages < max_pages:
+            pages += 1
+            resp = self._installation_get(installation_id, next_url)
+            try:
+                data = resp.json()
+            except Exception as exc:
+                raise GitHubClientError("Malformed JSON in issue comments response") from exc
+            if not isinstance(data, list):
+                raise GitHubClientError("Expected list payload for issue comments")
+            for item in data:
+                comments.append(self._parse_issue_comment(item))
+            next_url = _parse_next_link(
+                resp.headers.get("Link"),
+                base_scheme=self._base_scheme,
+                base_netloc=self._base_netloc,
+                base_path_prefix=self._base_path_prefix,
+                expected_rel_path=f"/repos/{owner}/{repo}/issues/{issue_number}/comments",
+            )
+        return comments
+
+    def create_issue_comment(
+        self,
+        installation_id: int,
+        repo_full_name: str,
+        issue_number: int,
+        *,
+        body: str,
+    ) -> GitHubIssueCommentInfo:
+        """Create a new issue/PR comment using the GitHub App installation token."""
+        if installation_id <= 0:
+            raise GitHubValidationError("installation_id must be positive", status_code=None)
+        if issue_number <= 0:
+            raise GitHubValidationError("issue_number must be positive", status_code=None)
+        if not body or not body.strip():
+            raise GitHubValidationError("Comment body cannot be empty", status_code=None)
+        if len(body) > MAX_PR_COMMENT_BODY_CHARS:
+            raise GitHubValidationError(
+                f"Comment body exceeds {MAX_PR_COMMENT_BODY_CHARS} character limit",
+                status_code=None,
+            )
+        owner, repo = _split_full_name(repo_full_name)
+        resp = self._installation_request(
+            "POST",
+            installation_id,
+            f"/repos/{owner}/{repo}/issues/{issue_number}/comments",
+            json_body={"body": body},
+        )
+        assert resp is not None
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise GitHubClientError("Malformed JSON in create issue comment response") from exc
+        return self._parse_issue_comment(data)
+
+    def update_issue_comment(
+        self,
+        installation_id: int,
+        repo_full_name: str,
+        comment_id: int,
+        *,
+        body: str,
+    ) -> GitHubIssueCommentInfo:
+        """Update an existing issue/PR comment by ID."""
+        if installation_id <= 0:
+            raise GitHubValidationError("installation_id must be positive", status_code=None)
+        if comment_id <= 0:
+            raise GitHubValidationError("comment_id must be positive", status_code=None)
+        if not body or not body.strip():
+            raise GitHubValidationError("Comment body cannot be empty", status_code=None)
+        if len(body) > MAX_PR_COMMENT_BODY_CHARS:
+            raise GitHubValidationError(
+                f"Comment body exceeds {MAX_PR_COMMENT_BODY_CHARS} character limit",
+                status_code=None,
+            )
+        owner, repo = _split_full_name(repo_full_name)
+        resp = self._installation_request(
+            "PATCH",
+            installation_id,
+            f"/repos/{owner}/{repo}/issues/comments/{comment_id}",
+            json_body={"body": body},
+        )
+        assert resp is not None
+        try:
+            data = resp.json()
+        except Exception as exc:
+            raise GitHubClientError("Malformed JSON in update issue comment response") from exc
+        return self._parse_issue_comment(data)
+
+    def delete_issue_comment(
+        self,
+        installation_id: int,
+        repo_full_name: str,
+        comment_id: int,
+    ) -> bool:
+        """Delete an issue/PR comment by ID; returns False if already deleted (404/410)."""
+        if installation_id <= 0:
+            raise GitHubValidationError("installation_id must be positive", status_code=None)
+        if comment_id <= 0:
+            raise GitHubValidationError("comment_id must be positive", status_code=None)
+        owner, repo = _split_full_name(repo_full_name)
+        resp = self._installation_request(
+            "DELETE",
+            installation_id,
+            f"/repos/{owner}/{repo}/issues/comments/{comment_id}",
+            allow_404_return_none=True,
+        )
+        return resp is not None

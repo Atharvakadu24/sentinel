@@ -22,8 +22,8 @@ Sentinel addresses this with a planned **three-tier verification pipeline**:
 - **Implemented & Verified:**
   - Repository foundation, environment configuration ([`.env.example`](.env.example)), PostgreSQL 16 Docker Compose setup ([`docker-compose.yml`](docker-compose.yml)), and Alembic migrations (`0001_initial_schema`–`0003_auth_login_states`).
   - Modular monolith FastAPI backend (`backend/app/`) with GitHub OAuth & server-side sessions, GitHub App installation/repository/PR management, HMAC-verified webhook ingestion, transactional scan & finding lifecycle APIs, tenant isolation, and CSRF Origin protection.
-  - PostgreSQL-backed `JobWorker` (`FOR UPDATE SKIP LOCKED`) with lease heartbeats, cancellation propagation, grounded AI second-review pipeline, and fail-closed isolated Docker scanner execution (`docker/scanner/Dockerfile`, `DockerScannerRunner`, `SCANNER_EXECUTION_MODE=disabled` by default).
-- **Planned / In Progress:** React frontend dashboard and standalone evaluation harness CLI.
+  - PostgreSQL-backed `JobWorker` (`FOR UPDATE SKIP LOCKED`) with lease heartbeats, cancellation propagation, grounded AI second-review pipeline, idempotent GitHub PR review-summary comment publishing (`<!-- sentinel:pr-summary:... -->`), and fail-closed isolated Docker scanner execution (`docker/scanner/Dockerfile`, `DockerScannerRunner`, `SCANNER_EXECUTION_MODE=disabled` by default).
+  - React + Vite + TypeScript frontend dashboard and reproducible evaluation CLI (`backend/app/eval`).
 
 ---
 

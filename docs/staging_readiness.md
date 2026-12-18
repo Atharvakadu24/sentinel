@@ -43,7 +43,14 @@ In `APP_ENV=production`, `Settings.validate_production_invariants()` fails start
    - `FRONTEND_ORIGIN=https://<your-domain>`
 3. Verification steps on staging:
    - Complete `GET /api/v1/auth/github/login` in a browser and confirm `HttpOnly`, `Secure`, `SameSite=Lax` `sentinel_session` cookie is issued.
-   - Install the GitHub App on a dedicated test repository, connect it in Sentinel, and open a test PR to confirm `X-Hub-Signature-256` verification, idempotent `X-GitHub-Delivery` handling, and PR scan enqueuing.
+   - Install the GitHub App on a dedicated test repository, connect it in Sentinel, and open a test PR to confirm `X-Hub-Signature-256` verification, idempotent `X-GitHub-Delivery` handling, PR scan enqueuing, and idempotent PR summary comment publishing.
+
+### PR Review Summary Publishing
+
+- **Trigger & Scope:** After `JobWorker` atomically commits a `succeeded` or `partial` pull-request scan, `publish_pr_review_summary` formats an evidence-grounded, secret-redacted Markdown summary from persisted `Scan`/`Finding`/`ScanFinding` rows (`failed`, `canceled`, and in-progress scans are never published).
+- **Idempotent Comment Management:** Sentinel embeds `<!-- sentinel:pr-summary:project=<uuid>:pr=<pr_number> -->`, paginates `GET /repos/{owner}/{repo}/issues/{pr_number}/comments`, updates the canonical comment via `PATCH` (falling back to `POST` if deleted), and cleans up any duplicate Sentinel comments.
+- **Permissions, Retries & Isolation:** Uses short-lived GitHub App installation tokens (`Pull requests: Read & Write`), handles `401` single-shot token refresh, bounded `429`/`5xx`/timeout retries, and records `scan.report_status` (`published` or `failed`) with sanitized `report_error` without corrupting completed scan results.
+- **Testing & Limitations:** Verified locally with `httpx.MockTransport` in `backend/tests/test_pr_review_publisher.py`; live GitHub App comment creation/update requires external staging credentials.
 
 ## 4. Isolated Docker Scanner Worker
 
