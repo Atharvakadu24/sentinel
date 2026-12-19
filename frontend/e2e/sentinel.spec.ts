@@ -55,7 +55,7 @@ test("complete browser user journey, screenshots, and responsive validation", as
 
   // 2. GitHub OAuth flow via local test double -> HttpOnly cookie -> Dashboard
   await page.getByRole("button", { name: /Continue with GitHub/i }).click();
-  await expect(page).toHaveURL(/\/$/);
+  await expect(page).toHaveURL(/\/$/, { timeout: 15_000 });
   await expect(page.getByRole("heading", { name: "Security Overview" })).toBeVisible();
 
   const localStorageKeys = await page.evaluate(() => Object.keys(window.localStorage));
@@ -64,6 +64,8 @@ test("complete browser user journey, screenshots, and responsive validation", as
   // 3. Install GitHub App, connect repo, and inspect Pull Requests + filtering
   await page.getByRole("link", { name: "Repositories", exact: true }).click();
   await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible();
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "repositories.png") });
 
   const callbackPromise = page.waitForResponse(
     (r) => r.url().includes("/integrations/github/callback") && r.status() === 200
@@ -150,13 +152,22 @@ test("complete browser user journey, screenshots, and responsive validation", as
     page.getByRole("main").getByText('Updated status to "accepted".')
   ).toBeVisible();
   await expect(page.getByText("Accepted during Playwright E2E")).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6_000 });
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "finding-detail.png") });
 
-  // 7. Dashboard screenshot & mobile responsive navigation screenshot
+  // 7. Scans page, Dashboard, and mobile responsive navigation screenshots (toast-free)
+  await page.getByRole("link", { name: "Scans", exact: true }).click();
+  await expect(page).toHaveURL(/\/scans$/);
+  await expect(page.getByRole("heading", { name: "Scans" })).toBeVisible();
+  await expect(page.locator("table")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "scans.png") });
+
   await page.getByRole("link", { name: "Dashboard", exact: true }).click();
   await expect(page).toHaveURL(/\/$/);
   await expect(page.getByText("Recent Security Activity")).toBeVisible();
+  await expect(page.locator("[data-sonner-toast]")).toHaveCount(0, { timeout: 6_000 });
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "dashboard.png") });
 
@@ -168,16 +179,66 @@ test("complete browser user journey, screenshots, and responsive validation", as
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "mobile-nav.png") });
   await page.getByRole("button", { name: "Close navigation" }).click();
 
-  // 8. Settings screenshot + Logout
-  await page.setViewportSize({ width: 1280, height: 800 });
+  // 8. Settings (1440px Dark), Paper Light suite (1440px & 390px) + Logout
+  await page.setViewportSize({ width: 1440, height: 900 });
   await page.getByRole("link", { name: "Settings", exact: true }).click();
   await expect(page).toHaveURL(/\/settings$/);
   await expect(page.getByText("Account & Sessions")).toBeVisible();
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "settings.png") });
 
+  await page.getByRole("radio", { name: /Paper Light/i }).click();
+  await expect(page.locator("html")).toHaveClass(/light/);
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "settings-light.png") });
+
+  await page.getByRole("link", { name: "Dashboard", exact: true }).click();
+  await expect(page).toHaveURL(/\/$/);
+  await expect(page.getByRole("heading", { name: "Security Overview" })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "dashboard-light.png") });
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "dashboard-light-mobile.png") });
+
+  await page.setViewportSize({ width: 1440, height: 900 });
+  await page.getByRole("link", { name: "Repositories", exact: true }).click();
+  await expect(page).toHaveURL(/\/projects$/);
+  await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "repositories-light.png") });
+
+  await page.locator("a", { hasText: "staging-demo-repo" }).first().click();
+  await page.getByRole("button", { name: "Pull Requests" }).click();
+  await expect(page.getByText("Harden session cookie")).toBeVisible({ timeout: 15_000 });
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "pull-requests-light.png") });
+
+  await page.getByRole("link", { name: "Scans", exact: true }).click();
+  await expect(page).toHaveURL(/\/scans$/);
+  await expect(page.locator("table")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "scans-light.png") });
+
+  await page.locator("tbody tr").first().click();
+  await expect(page).toHaveURL(/\/scans\/[0-9a-f-]+$/);
+  await expect(page.getByText("Scan Findings")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "scan-detail-light.png") });
+
+  await page.locator('a[href^="/findings/"]').first().click();
+  await expect(page).toHaveURL(/\/findings\/[0-9a-f-]+$/);
+  await expect(page.getByText("Code Evidence")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "finding-detail-light.png") });
+
+  await page.getByRole("link", { name: "Settings", exact: true }).click();
   await page.getByRole("button", { name: /Log out current session/i }).click();
   await expect(page).toHaveURL(/\/login$/);
+  await expect(page.getByText("Sign in to Sentinel")).toBeVisible();
+  await assertNoHorizontalOverflow(page);
+  await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "login-light.png") });
 
   await page.goto("/projects");
   await expect(page).toHaveURL(/\/login$/);

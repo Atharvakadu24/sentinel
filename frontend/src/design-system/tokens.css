@@ -1,0 +1,135 @@
+:root {
+  --font-serif: "Instrument Serif", Georgia, Cambria, "Times New Roman", serif;
+  --font-sans: "Instrument Sans", ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+
+  /* Light ("Paper") Palette */
+  --canvas: #F5F2EA;
+  --surface-1: #FBF9F4;
+  --surface-2: #F2EEE4;
+  --surface-3: #E8E2D4;
+  --border: #E2DDD0;
+  --border-strong: #CBC3B1;
+  --inner-highlight: rgba(255, 255, 255, 0.7);
+
+  --text: #1C221D;
+  --text-muted: #4E564F;
+  --text-subtle: #6A726B;
+
+  --primary: #2F6B4F;
+  --primary-hover: #24553E;
+  --on-primary: #FBF9F4;
+  --accent-sand: #7A5F2E;
+
+  /* AA-darkened semantic & severity hues for Paper light */
+  --severity-critical: #B83828;
+  --severity-high: #B3541A;
+  --severity-medium: #8B6810;
+  --severity-low: #276862;
+  --severity-info: #565C53;
+
+  --success: #246A3B;
+  --warning: #8B6810;
+  --danger: #B83828;
+
+  --sage-glow: rgba(47, 107, 79, 0.045);
+  --shadow-soft: 0 8px 28px -12px rgba(28, 34, 29, 0.12);
+  color-scheme: light;
+}
+
+html.dark {
+  /* Dark ("Moss & Ember") Palette */
+  --canvas: #0E110F;
+  --surface-1: #141815;
+  --surface-2: #1A1F1B;
+  --surface-3: #212721;
+  --border: #262D27;
+  --border-strong: #343D35;
+  --inner-highlight: rgba(255, 255, 255, 0.03);
+
+  --text: #E9E6DD;
+  --text-muted: #A5AA9F;
+  --text-subtle: #727970;
+
+  --primary: #8CBF9B;
+  --primary-hover: #A3CFB0;
+  --on-primary: #0C130E;
+  --accent-sand: #D8C6A0;
+
+  --severity-critical: #E5604D;
+  --severity-high: #E58A4A;
+  --severity-medium: #D9B04A;
+  --severity-low: #6FA9A3;
+  --severity-info: #8D9389;
+
+  --success: #7BC68F;
+  --warning: #D9B04A;
+  --danger: #E5604D;
+
+  --sage-glow: rgba(140, 191, 155, 0.055);
+  --shadow-soft: 0 14px 36px -16px rgba(0, 0, 0, 0.55);
+  color-scheme: dark;
+}
+
+/* Subtle fixed atmospheric grain & top-left sage observatory glow */
+.sentinel-atmosphere {
+  background-color: var(--canvas);
+  background-image: radial-gradient(
+    ellipse 60% 45% at 8% 0%,
+    var(--sage-glow) 0%,
+    transparent 70%
+  );
+}
+
+.sentinel-grain {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+  opacity: 0.024;
+  background-image: url("data:image/svg+xml,%3Csvg viewBox='0 0 160 160' xmlns='http://www.w3.org/2000/svg'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E");
+}
+
+.sentinel-surface-1 {
+  background-color: var(--surface-1);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--inner-highlight), var(--shadow-soft);
+}
+
+.sentinel-surface-2 {
+  background-color: var(--surface-2);
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 var(--inner-highlight);
+}
+
+.sentinel-redacted-chip {
+  background-image: repeating-linear-gradient(
+    -45deg,
+    color-mix(in srgb, var(--severity-critical) 12%, transparent),
+    color-mix(in srgb, var(--severity-critical) 12%, transparent) 4px,
+    color-mix(in srgb, var(--severity-critical) 5%, transparent) 4px,
+    color-mix(in srgb, var(--severity-critical) 5%, transparent) 8px
+  );
+}
+
+.font-serif-display {
+  font-family: var(--font-serif);
+  letter-spacing: -0.015em;
+}
+
+.font-mono-code {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  font-variant-ligatures: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

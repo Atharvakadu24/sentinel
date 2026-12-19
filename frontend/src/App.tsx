@@ -2,7 +2,9 @@ import type { ReactNode } from "react";
 import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { MotionConfig } from "framer-motion";
+import { Toaster } from "sonner";
 import { AuthProvider, useAuth } from "@/context/AuthContext";
+import { ThemeProvider, useTheme } from "@/design-system/ThemeContext";
 import { Layout } from "@/components/Layout";
 import { LoadingState } from "@/components/ui/StateViews";
 import { ToastProvider } from "@/components/ui/Toast";
@@ -25,12 +27,31 @@ const queryClient = new QueryClient({
   },
 });
 
+function ThemedToaster() {
+  const { resolved } = useTheme();
+  return (
+    <Toaster
+      position="top-center"
+      offset={10}
+      duration={2500}
+      theme={resolved}
+      toastOptions={{
+        style: {
+          background: "var(--surface-1)",
+          border: "1px solid var(--border-strong)",
+          color: "var(--text)",
+        },
+      }}
+    />
+  );
+}
+
 function ProtectedRoute({ children }: { children: ReactNode }) {
   const { user, isLoading } = useAuth();
 
   if (isLoading) {
     return (
-      <div className="flex min-h-screen items-center justify-center bg-slate-950">
+      <div className="sentinel-atmosphere flex min-h-screen items-center justify-center">
         <LoadingState label="Verifying session..." />
       </div>
     );
@@ -118,18 +139,19 @@ export function AppRoutes() {
 
 export function App() {
   return (
-    <MotionConfig reducedMotion="user">
-      <QueryClientProvider client={queryClient}>
-        <ToastProvider>
+    <ThemeProvider>
+      <MotionConfig reducedMotion="user">
+        <QueryClientProvider client={queryClient}>
           <BrowserRouter>
             <AuthProvider>
-              <AppRoutes />
+              <ToastProvider>
+                <ThemedToaster />
+                <AppRoutes />
+              </ToastProvider>
             </AuthProvider>
           </BrowserRouter>
-        </ToastProvider>
-      </QueryClientProvider>
-    </MotionConfig>
+        </QueryClientProvider>
+      </MotionConfig>
+    </ThemeProvider>
   );
 }
-
-export default App;

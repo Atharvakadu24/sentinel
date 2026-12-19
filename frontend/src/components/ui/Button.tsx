@@ -8,15 +8,15 @@ interface ButtonProps extends ButtonHTMLAttributes<HTMLButtonElement> {
 
 const VARIANT_MAP: Record<NonNullable<ButtonProps["variant"]>, string> = {
   primary:
-    "bg-indigo-600 text-white hover:bg-indigo-500 border-indigo-500 shadow-sm disabled:bg-indigo-600/40",
+    "bg-[var(--primary)] text-[var(--on-primary)] hover:bg-[var(--primary-hover)] border-transparent shadow-sm disabled:opacity-45",
   secondary:
-    "bg-slate-800 text-slate-100 hover:bg-slate-700 border-slate-700 disabled:opacity-50",
+    "bg-[var(--surface-2)] text-[var(--text)] hover:bg-[var(--surface-3)] border-[var(--border)] disabled:opacity-45",
   outline:
-    "bg-transparent text-slate-200 hover:bg-slate-800/80 border-slate-700 disabled:opacity-50",
+    "bg-transparent text-[var(--text)] hover:bg-[var(--surface-2)] border-[var(--border-strong)] disabled:opacity-45",
   ghost:
-    "bg-transparent text-slate-300 hover:bg-slate-800/70 hover:text-white border-transparent disabled:opacity-50",
+    "bg-transparent text-[var(--text-muted)] hover:bg-[var(--surface-2)] hover:text-[var(--text)] border-transparent disabled:opacity-45",
   danger:
-    "bg-rose-600/90 text-white hover:bg-rose-500 border-rose-500 disabled:opacity-50",
+    "bg-[var(--danger)] text-white hover:opacity-90 border-transparent disabled:opacity-45",
 };
 
 const SIZE_MAP: Record<NonNullable<ButtonProps["size"]>, string> = {
@@ -35,7 +35,9 @@ export function Button({
     <button
       type={type}
       className={cn(
-        "inline-flex items-center justify-center gap-2 rounded-lg border font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-500 disabled:cursor-not-allowed",
+        "inline-flex items-center justify-center gap-2 rounded-[8px] border font-medium transition-all active:scale-[0.98]",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--canvas)]",
+        "disabled:cursor-not-allowed disabled:active:scale-100",
         VARIANT_MAP[variant],
         SIZE_MAP[size],
         className
