@@ -229,6 +229,7 @@ def create_test_finding(
     remediation: str = "Use parameterized queries.",
     status: str = "open",
     status_reason: str | None = None,
+    in_diff: bool | None = True,
     created_offset_minutes: int = 0,
     code_anchor: str | None = None,
 ) -> Finding:
@@ -301,7 +302,7 @@ def create_test_finding(
         end_line=12,
         snippet=snippet,
         snippet_start_line=10,
-        in_diff=True,
+        in_diff=in_diff,
         description=description,
         remediation=remediation,
         references=[
@@ -474,6 +475,63 @@ class TestListFindingsEndpoint:
         # q search exceeding 100 characters
         resp_q_long = client.get(f"/api/v1/projects/{sample_project.id}/findings?q={'a' * 101}")
         assert resp_q_long.status_code == 422
+
+    def test_list_findings_exposes_persisted_in_diff_values(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_project: Project,
+    ) -> None:
+        """Expose true, false, and null in_diff values without inferring from scan trigger."""
+        f_true = create_test_finding(
+            db_session,
+            project=sample_project,
+            title="In Diff Finding",
+            in_diff=True,
+            created_offset_minutes=0,
+        )
+        f_false = create_test_finding(
+            db_session,
+            project=sample_project,
+            title="Pre-existing Finding",
+            in_diff=False,
+            created_offset_minutes=5,
+        )
+        f_null = create_test_finding(
+            db_session,
+            project=sample_project,
+            title="Unknown Diff Finding",
+            in_diff=None,
+            created_offset_minutes=10,
+        )
+        # Finding with no associated ScanFinding (last_seen_scan_id=None) -> in_diff=None
+        f_orphan = Finding(
+            id=uuid.uuid4(),
+            project_id=sample_project.id,
+            fingerprint=hashlib.sha256(b"orphan-in-diff").hexdigest(),
+            rule_id="python.test.orphan",
+            source="semgrep",
+            category="injection",
+            title="Orphan Finding Without ScanObservation",
+            file_path="src/orphan.py",
+            status="open",
+            first_seen_scan_id=None,
+            last_seen_scan_id=None,
+            first_seen_at=utc_now() - timedelta(minutes=15),
+            last_seen_at=utc_now() - timedelta(minutes=15),
+            created_at=utc_now() - timedelta(minutes=15),
+        )
+        db_session.add(f_orphan)
+        db_session.commit()
+
+        resp = client.get(f"/api/v1/projects/{sample_project.id}/findings")
+        assert resp.status_code == 200
+        by_id = {item["id"]: item for item in resp.json()["items"]}
+
+        assert by_id[str(f_true.id)]["in_diff"] is True
+        assert by_id[str(f_false.id)]["in_diff"] is False
+        assert by_id[str(f_null.id)]["in_diff"] is None
+        assert by_id[str(f_orphan.id)]["in_diff"] is None
 
 
 class TestGetFindingDetailEndpoint:

@@ -1736,7 +1736,7 @@ def _make_canonical(
     severity: FindingSeverity = FindingSeverity.HIGH,
     confidence: FindingConfidence = FindingConfidence.HIGH,
     snippet: str | None = None,
-    in_diff: bool = True,
+    in_diff: bool | None = True,
     code_anchor: str | None = None,
     verification_status: VerificationStatus | None = None,
 ) -> CanonicalFinding:
@@ -2037,11 +2037,13 @@ class TestScanFindingsEndpoint:
         r_diff_true = client.get(base_url, params={"in_diff": "true"})
         assert r_diff_true.status_code == 200
         assert r_diff_true.json()["total"] == 2
+        assert all(item["in_diff"] is True for item in r_diff_true.json()["items"])
 
         r_diff_false = client.get(base_url, params={"in_diff": "false"})
         assert r_diff_false.status_code == 200
         assert r_diff_false.json()["total"] == 1
         assert r_diff_false.json()["items"][0]["title"] == "Stripe Secret API key exposed"
+        assert r_diff_false.json()["items"][0]["in_diff"] is False
 
         # 5. Text search q across title, file_path, and rule_id
         r_q_title = client.get(base_url, params={"q": "injection"})
@@ -2061,6 +2063,58 @@ class TestScanFindingsEndpoint:
         r_q_rule = client.get(base_url, params={"q": "perf.ai"})
         assert r_q_rule.status_code == 200
         assert r_q_rule.json()["total"] == 1
+
+    def test_list_scan_findings_exposes_persisted_in_diff_values(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_project: Project,
+    ) -> None:
+        """Verify GET /scans/{id}/findings returns true, false, and null in_diff values."""
+        scan = Scan(
+            id=uuid.uuid4(),
+            project_id=sample_project.id,
+            trigger="pull_request",
+            trigger_key=f"pr-in-diff-{uuid.uuid4()}",
+            pr_number=42,
+            head_sha="a" * 40,
+            status="succeeded",
+        )
+        db_session.add(scan)
+        db_session.flush()
+
+        cf_true = _make_canonical(
+            rule_id="sec.in-diff.true",
+            title="Finding in diff",
+            file_path="src/a.py",
+            in_diff=True,
+        )
+        cf_false = _make_canonical(
+            rule_id="sec.in-diff.false",
+            title="Finding outside diff",
+            file_path="src/b.py",
+            in_diff=False,
+        )
+        cf_null = _make_canonical(
+            rule_id="sec.in-diff.null",
+            title="Finding unknown diff",
+            file_path="src/c.py",
+            in_diff=None,
+        )
+        persist_scan_findings(
+            db_session,
+            project_id=sample_project.id,
+            scan_id=scan.id,
+            findings=[cf_true, cf_false, cf_null],
+            auto_commit=True,
+        )
+
+        resp = client.get(f"/api/v1/scans/{scan.id}/findings")
+        assert resp.status_code == 200
+        by_rule = {item["rule_id"]: item for item in resp.json()["items"]}
+        assert by_rule["sec.in-diff.true"]["in_diff"] is True
+        assert by_rule["sec.in-diff.false"]["in_diff"] is False
+        assert by_rule["sec.in-diff.null"]["in_diff"] is None
 
     def test_list_scan_findings_invalid_filter_returns_422(
         self,

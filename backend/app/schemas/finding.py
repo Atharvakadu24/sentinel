@@ -52,6 +52,10 @@ class FindingListItem(BaseModel):
     confidence: FindingConfidence | None = Field(
         default=None, description="Observed confidence from latest scan occurrence."
     )
+    in_diff: bool | None = Field(
+        default=None,
+        description="Whether the finding is within the pull request diff, or null if unknown/not applicable.",
+    )
     first_seen_scan_id: uuid.UUID | None = Field(
         default=None, description="Scan run where finding was first detected."
     )
