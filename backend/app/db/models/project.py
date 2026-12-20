@@ -100,6 +100,7 @@ class Project(Base, UUIDPrimaryKeyMixin, TimestampMixin):
     github_repo_id: Mapped[int | None] = mapped_column(sa.BigInteger, nullable=True)
     full_name: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     default_branch: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    primary_language: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     status: Mapped[str] = mapped_column(
         sa.Text, nullable=False, default="active", server_default="active"
     )

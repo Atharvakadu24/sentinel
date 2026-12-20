@@ -41,14 +41,25 @@ const SEVERITY_META: Array<{
   { key: "info", label: "Info", colorVar: "var(--severity-info)", icon: MinusCircle },
 ];
 
+const WINDOW_OPTIONS = [7, 14, 30, 90] as const;
+type WindowDays = (typeof WINDOW_OPTIONS)[number];
+
+function formatDeltaSummary(current: number, previous: number, windowDays: number): string {
+  const diff = current - previous;
+  const prefix = diff > 0 ? `+${diff}` : `${diff}`;
+  return `${current} in ${windowDays}d (${prefix} vs prior ${windowDays}d)`;
+}
+
 export function DashboardPage() {
   const reduce = useReducedMotion();
+  const [days, setDays] = useState<WindowDays>(14);
   const [hoveredSev, setHoveredSev] = useState<FindingSeverity | null>(null);
+  const [hoveredDayIdx, setHoveredDayIdx] = useState<number | null>(null);
   const [copiedScanId, setCopiedScanId] = useState<string | null>(null);
 
   const summaryQuery = useQuery({
-    queryKey: ["dashboard", "summary"],
-    queryFn: ({ signal }) => api.dashboard.summary(signal),
+    queryKey: ["dashboard", "summary", days],
+    queryFn: ({ signal }) => api.dashboard.summary(days, signal),
   });
 
   if (summaryQuery.isLoading) {
@@ -99,12 +110,35 @@ export function DashboardPage() {
               Tenant-scoped repository coverage, scan runs, and open finding posture.
             </p>
           </div>
-          <Link to="/projects">
-            <Button variant="outline" size="sm">
-              <FolderGit2 className="h-3.5 w-3.5" strokeWidth={1.5} />
-              Manage Repositories
-            </Button>
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <div
+              className="inline-flex items-center rounded-[8px] border border-[var(--border)] bg-[var(--surface-1)] p-0.5"
+              role="group"
+              aria-label="Analytics time window"
+            >
+              {WINDOW_OPTIONS.map((opt) => (
+                <button
+                  key={opt}
+                  type="button"
+                  aria-pressed={days === opt}
+                  onClick={() => setDays(opt)}
+                  className={`rounded-[6px] px-2.5 py-1 font-mono-code text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--primary)] ${
+                    days === opt
+                      ? "bg-[var(--surface-3)] font-medium text-[var(--text)]"
+                      : "text-[var(--text-subtle)] hover:text-[var(--text)]"
+                  }`}
+                >
+                  {opt}d
+                </button>
+              ))}
+            </div>
+            <Link to="/projects">
+              <Button variant="outline" size="sm">
+                <FolderGit2 className="h-3.5 w-3.5" strokeWidth={1.5} />
+                Manage Repositories
+              </Button>
+            </Link>
+          </div>
         </div>
 
         {/* Hero Posture + KPI Strip */}
@@ -168,7 +202,15 @@ export function DashboardPage() {
           <StatCard
             label="Total Scans"
             value={data.total_scans}
-            subtitle="PR & manual analyses"
+            subtitle={
+              data.deltas
+                ? formatDeltaSummary(
+                    data.deltas.scans_current,
+                    data.deltas.scans_previous,
+                    data.deltas.window_days
+                  )
+                : "PR & manual analyses"
+            }
             tone="sand"
             icon={<Activity className="h-4 w-4" strokeWidth={1.5} />}
           />
@@ -176,7 +218,11 @@ export function DashboardPage() {
           <StatCard
             label="Open Findings"
             value={data.open_findings}
-            subtitle={`${critHigh} critical/high`}
+            subtitle={
+              data.deltas
+                ? `${critHigh} critical/high · ${data.deltas.resolved_current} triaged (${data.deltas.window_days}d)`
+                : `${critHigh} critical/high`
+            }
             tone={critHigh > 0 ? "danger" : "default"}
             icon={<ShieldAlert className="h-4 w-4" strokeWidth={1.5} />}
           />
@@ -286,6 +332,111 @@ export function DashboardPage() {
                 )}
               </CardContent>
             </Card>
+
+            {/* Historical Scan & Observation Trends */}
+            {data.trends && data.trends.length > 0 && (
+              <Card>
+                <CardHeader className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
+                  <div>
+                    <CardTitle>Scan Observations Over Time ({days}d)</CardTitle>
+                    <CardDescription>
+                      Completed scan runs and detector observations per UTC day (not unique findings
+                      or historical open-finding snapshots).
+                    </CardDescription>
+                  </div>
+                  {data.deltas && (
+                    <div className="flex flex-wrap gap-3 font-mono-code text-[11px] text-[var(--text-muted)]">
+                      <span>
+                        Detected:{" "}
+                        <strong className="text-[var(--text)]">
+                          {data.deltas.findings_detected_current}
+                        </strong>{" "}
+                        (prior {data.deltas.findings_detected_previous})
+                      </span>
+                      <span>
+                        Resolved:{" "}
+                        <strong className="text-[var(--primary)]">
+                          {data.deltas.resolved_current}
+                        </strong>{" "}
+                        (prior {data.deltas.resolved_previous})
+                      </span>
+                    </div>
+                  )}
+                </CardHeader>
+                <CardContent className="space-y-3">
+                  {(() => {
+                    const trends = data.trends!;
+                    const totals = trends.map(
+                      (t) => t.critical + t.high + t.medium + t.low + t.info
+                    );
+                    const maxObs = Math.max(1, ...totals);
+                    const activePt =
+                      hoveredDayIdx !== null && trends[hoveredDayIdx]
+                        ? trends[hoveredDayIdx]
+                        : null;
+                    return (
+                      <>
+                        <div className="relative h-28 w-full">
+                          <div className="flex h-full items-end gap-1">
+                            {trends.map((pt, idx) => {
+                              const obsTotal =
+                                pt.critical + pt.high + pt.medium + pt.low + pt.info;
+                              const heightPct = Math.max(
+                                obsTotal > 0 ? 8 : pt.scans > 0 ? 4 : 2,
+                                Math.round((obsTotal / maxObs) * 100)
+                              );
+                              const critHighObs = pt.critical + pt.high;
+                              return (
+                                <button
+                                  key={pt.date}
+                                  type="button"
+                                  onMouseEnter={() => setHoveredDayIdx(idx)}
+                                  onMouseLeave={() => setHoveredDayIdx(null)}
+                                  onFocus={() => setHoveredDayIdx(idx)}
+                                  onBlur={() => setHoveredDayIdx(null)}
+                                  aria-label={`${pt.date}: ${pt.scans} scans, ${obsTotal} observations`}
+                                  className="group flex h-full flex-1 flex-col justify-end rounded-t focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-[var(--primary)]"
+                                >
+                                  <div
+                                    className="w-full rounded-t-[3px] transition-opacity group-hover:opacity-90"
+                                    style={{
+                                      height: `${heightPct}%`,
+                                      backgroundColor:
+                                        critHighObs > 0
+                                          ? "var(--severity-high)"
+                                          : obsTotal > 0
+                                            ? "var(--severity-medium)"
+                                            : pt.scans > 0
+                                              ? "var(--primary)"
+                                              : "var(--surface-3)",
+                                      opacity:
+                                        hoveredDayIdx === null || hoveredDayIdx === idx ? 1 : 0.45,
+                                    }}
+                                  />
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border)] pt-2 text-[11px] text-[var(--text-subtle)]">
+                          <span className="font-mono-code">
+                            {trends[0]?.date} — {trends[trends.length - 1]?.date} (UTC)
+                          </span>
+                          {activePt ? (
+                            <span className="font-mono-code text-[var(--text)]">
+                              {activePt.date}: {activePt.scans} scans · C:{activePt.critical} H:
+                              {activePt.high} M:{activePt.medium} L:{activePt.low} I:{activePt.info}
+                            </span>
+                          ) : (
+                            <span>Hover or focus a day bar to inspect breakdown</span>
+                          )}
+                        </div>
+                      </>
+                    );
+                  })()}
+                </CardContent>
+              </Card>
+            )}
 
             <div className="grid gap-6 lg:grid-cols-2">
               {/* Recent Scans */}

@@ -14,8 +14,11 @@ from typing import TYPE_CHECKING, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from app.schemas.scan import ScanStatus, ScanTrigger
+
 if TYPE_CHECKING:
     from app.db.models.project import Project
+    from app.db.models.scan import Scan
 
 
 class ProjectKind(str, Enum):
@@ -31,6 +34,35 @@ class ProjectStatus(str, Enum):
     ACTIVE = "active"
     ACCESS_LOST = "access_lost"
     ARCHIVED = "archived"
+
+
+class ProjectLastScanSummary(BaseModel):
+    """Safe summary of the latest scan run for a project (no error messages, logs, or tokens)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: uuid.UUID = Field(..., description="Unique scan identifier.")
+    status: ScanStatus = Field(..., description="Current scan execution status.")
+    trigger: ScanTrigger = Field(..., description="Scan trigger mechanism.")
+    counts: dict[str, int] | None = Field(
+        default=None, description="Finding and severity counts recorded for this scan."
+    )
+    created_at: datetime = Field(..., description="Timestamp when scan was created.")
+    finished_at: datetime | None = Field(
+        default=None, description="Timestamp when scan finished, if completed."
+    )
+
+    @classmethod
+    def from_orm_model(cls, scan: Scan) -> ProjectLastScanSummary:
+        """Construct ProjectLastScanSummary from an ORM Scan instance."""
+        return cls(
+            id=scan.id,
+            status=ScanStatus(scan.status),
+            trigger=ScanTrigger(scan.trigger),
+            counts=scan.counts,
+            created_at=scan.created_at,
+            finished_at=scan.finished_at,
+        )
 
 
 class ProjectListItem(BaseModel):
@@ -54,11 +86,22 @@ class ProjectListItem(BaseModel):
     default_branch: str | None = Field(
         default=None, description="Default repository branch (e.g., 'main')."
     )
+    primary_language: str | None = Field(
+        default=None, description="Primary repository programming language, if known."
+    )
+    last_scan: ProjectLastScanSummary | None = Field(
+        default=None, description="Latest scan summary for this project, if any scans exist."
+    )
     created_at: datetime = Field(..., description="Timestamp when project was created.")
     updated_at: datetime = Field(..., description="Timestamp when project was last updated.")
 
     @classmethod
-    def from_orm_model(cls, project: Project) -> ProjectListItem:
+    def from_orm_model(
+        cls,
+        project: Project,
+        *,
+        last_scan: Scan | None = None,
+    ) -> ProjectListItem:
         """Construct ProjectListItem from an ORM Project instance."""
         return cls(
             id=project.id,
@@ -69,6 +112,10 @@ class ProjectListItem(BaseModel):
             github_repo_id=project.github_repo_id,
             full_name=project.full_name,
             default_branch=project.default_branch,
+            primary_language=project.primary_language,
+            last_scan=(
+                ProjectLastScanSummary.from_orm_model(last_scan) if last_scan is not None else None
+            ),
             created_at=project.created_at,
             updated_at=project.updated_at,
         )
@@ -99,7 +146,12 @@ class ProjectDetailResponse(ProjectListItem):
     )
 
     @classmethod
-    def from_orm_model(cls, project: Project) -> ProjectDetailResponse:
+    def from_orm_model(
+        cls,
+        project: Project,
+        *,
+        last_scan: Scan | None = None,
+    ) -> ProjectDetailResponse:
         """Construct ProjectDetailResponse from an ORM Project instance."""
         return cls(
             id=project.id,
@@ -110,6 +162,10 @@ class ProjectDetailResponse(ProjectListItem):
             github_repo_id=project.github_repo_id,
             full_name=project.full_name,
             default_branch=project.default_branch,
+            primary_language=project.primary_language,
+            last_scan=(
+                ProjectLastScanSummary.from_orm_model(last_scan) if last_scan is not None else None
+            ),
             settings=project.settings,
             created_at=project.created_at,
             updated_at=project.updated_at,

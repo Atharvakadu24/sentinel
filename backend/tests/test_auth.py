@@ -1036,3 +1036,173 @@ class TestGitHubOAuthLoginFlow:
                 client_b.get("/me", headers={"Authorization": f"Bearer {token_a}"}).status_code
                 == 401
             )
+
+
+class TestUserPreferencesEndpoints:
+    """Tests for GET/PATCH /api/v1/me/preferences (Slice 4)."""
+
+    @staticmethod
+    def _build_client(
+        session_factory: sessionmaker[Session],
+        settings: Settings | None = None,
+        headers: dict[str, str] | None = None,
+        cookies: dict[str, str] | None = None,
+    ) -> Generator[TestClient, None, None]:
+        def override_db() -> Generator[Session, None, None]:
+            with session_scope(session_factory) as session:
+                yield session
+
+        app.dependency_overrides[get_db_session] = override_db
+        if settings is not None:
+            app.dependency_overrides[get_settings] = lambda: settings
+        try:
+            with TestClient(app, headers=headers or {}, cookies=cookies or {}) as client:
+                yield client
+        finally:
+            app.dependency_overrides.clear()
+
+    def test_get_preferences_defaults_when_null_and_requires_auth(
+        self,
+        session_factory: sessionmaker[Session],
+        db_session: Session,
+    ) -> None:
+        """Unauthenticated returns 401; NULL preferences return defaults with no-store."""
+        user = User(github_user_id=88001, github_login="prefs-user", display_name="Prefs User")
+        db_session.add(user)
+        db_session.flush()
+        raw_token = f"prefs-tok-{uuid.uuid4().hex}"
+        db_session.add(
+            UserSession(
+                user_id=user.id,
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                expires_at=utc_now() + timedelta(hours=2),
+            )
+        )
+        db_session.commit()
+
+        for anon in self._build_client(session_factory):
+            assert anon.get("/api/v1/me/preferences").status_code == 401
+            assert anon.patch("/api/v1/me/preferences", json={"theme": "light"}).status_code == 401
+
+        for client in self._build_client(
+            session_factory, headers={"Authorization": f"Bearer {raw_token}"}
+        ):
+            resp = client.get("/api/v1/me/preferences")
+            assert resp.status_code == 200
+            assert resp.headers.get("cache-control") == "no-store"
+            assert resp.json() == {
+                "theme": "dark",
+                "dense_tables": False,
+                "default_run_ai": False,
+            }
+
+    def test_patch_preferences_partial_updates_persist_and_reject_invalid(
+        self,
+        session_factory: sessionmaker[Session],
+        db_session: Session,
+    ) -> None:
+        """Partial PATCH preserves unspecified fields, persists to DB, and rejects invalid/extra."""
+        user = User(github_user_id=88002, github_login="prefs-patch", display_name="Prefs Patch")
+        db_session.add(user)
+        db_session.flush()
+        raw_token = f"prefs-patch-{uuid.uuid4().hex}"
+        db_session.add(
+            UserSession(
+                user_id=user.id,
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                expires_at=utc_now() + timedelta(hours=2),
+            )
+        )
+        db_session.commit()
+
+        for client in self._build_client(
+            session_factory, headers={"Authorization": f"Bearer {raw_token}"}
+        ):
+            # 1. Partial update theme only
+            r1 = client.patch("/api/v1/me/preferences", json={"theme": "light"})
+            assert r1.status_code == 200
+            assert r1.headers.get("cache-control") == "no-store"
+            assert r1.json() == {
+                "theme": "light",
+                "dense_tables": False,
+                "default_run_ai": False,
+            }
+
+            # 2. Partial update dense_tables preserves theme="light"
+            r2 = client.patch("/api/v1/me/preferences", json={"dense_tables": True})
+            assert r2.status_code == 200
+            assert r2.json() == {
+                "theme": "light",
+                "dense_tables": True,
+                "default_run_ai": False,
+            }
+
+            # 3. Unknown field -> 422, invalid theme -> 422, null field -> 422
+            assert (
+                client.patch("/api/v1/me/preferences", json={"unknown_flag": True}).status_code
+                == 422
+            )
+            assert client.patch("/api/v1/me/preferences", json={"theme": "neon"}).status_code == 422
+            assert client.patch("/api/v1/me/preferences", json={"theme": None}).status_code == 422
+
+        # 4. Separate request + DB read verify persistence
+        for client2 in self._build_client(
+            session_factory, headers={"Authorization": f"Bearer {raw_token}"}
+        ):
+            r_get = client2.get("/api/v1/me/preferences")
+            assert r_get.status_code == 200
+            assert r_get.json() == {
+                "theme": "light",
+                "dense_tables": True,
+                "default_run_ai": False,
+            }
+
+        db_session.expire_all()
+        db_user = db_session.get(User, user.id)
+        assert db_user is not None
+        assert db_user.preferences == {
+            "theme": "light",
+            "dense_tables": True,
+            "default_run_ai": False,
+        }
+
+    def test_patch_preferences_cookie_csrf_enforcement(
+        self,
+        session_factory: sessionmaker[Session],
+        db_session: Session,
+    ) -> None:
+        """Cross-origin cookie PATCH is blocked (403); same-origin cookie PATCH succeeds (200)."""
+        user = User(github_user_id=88003, github_login="prefs-csrf", display_name="Prefs CSRF")
+        db_session.add(user)
+        db_session.flush()
+        raw_token = f"prefs-csrf-{uuid.uuid4().hex}"
+        db_session.add(
+            UserSession(
+                user_id=user.id,
+                token_hash=hashlib.sha256(raw_token.encode("utf-8")).digest(),
+                expires_at=utc_now() + timedelta(hours=2),
+            )
+        )
+        db_session.commit()
+
+        settings = Settings(APP_ENV="test", FRONTEND_ORIGIN="https://app.sentinel.example")
+
+        for client in self._build_client(
+            session_factory,
+            settings=settings,
+            cookies={"sentinel_session": raw_token},
+        ):
+            bad_origin = client.patch(
+                "/api/v1/me/preferences",
+                json={"default_run_ai": True},
+                headers={"Origin": "https://evil.example"},
+            )
+            assert bad_origin.status_code == 403
+
+            good_origin = client.patch(
+                "/api/v1/me/preferences",
+                json={"default_run_ai": True},
+                headers={"Sec-Fetch-Site": "same-origin"},
+            )
+            assert good_origin.status_code == 200
+            assert good_origin.json()["default_run_ai"] is True

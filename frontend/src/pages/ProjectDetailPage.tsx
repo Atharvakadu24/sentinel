@@ -15,7 +15,12 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, formatDurationMs, formatRelativeTime } from "@/lib/utils";
-import type { FindingSeverity, FindingSource, FindingStatus } from "@/types/api";
+import type {
+  FindingSeverity,
+  FindingSource,
+  FindingStatus,
+  UserPreferencesResponse,
+} from "@/types/api";
 import {
   Badge,
   FindingStatusBadge,
@@ -47,9 +52,10 @@ export function ProjectDetailPage() {
   const [prState, setPrState] = useState<"open" | "closed" | "all">("open");
   const limit = 25;
 
+  const cachedPrefs = queryClient.getQueryData<UserPreferencesResponse>(["me", "preferences"]);
   const [filePath, setFilePath] = useState("src/example.py");
   const [fileContent, setFileContent] = useState("");
-  const [runAi, setRunAi] = useState(false);
+  const [runAi, setRunAi] = useState(cachedPrefs?.default_run_ai ?? false);
 
   const projectQuery = useQuery({
     queryKey: ["project", projectId],

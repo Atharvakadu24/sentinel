@@ -2249,3 +2249,114 @@ def test_browser_cookie_login_to_org_installation_and_cross_state_isolation(
         "redirect_uri=https%3A%2F%2Fsentinel.example.com%2Fintegrations%2Fgithub%2Fcallback"
         in seen_redirect_uris[1]
     )
+
+
+def test_github_repository_language_listing_sanitization_and_persistence(
+    db_session: Session,
+) -> None:
+    """GitHub repo language is parsed, sanitized/truncated to 64 chars, null-safe, and persisted."""
+    from app.services.github_client import GitHubAppClient
+    from app.services.github_service import (
+        connect_github_repository,
+        list_installation_repositories,
+    )
+
+    user = User(github_user_id=93001, github_login="lang-dev", display_name="Lang Dev")
+    db_session.add(user)
+    db_session.flush()
+    inst = GitHubInstallation(
+        installation_id=93001,
+        owner_user_id=user.id,
+        account_login="lang-org",
+        account_type="Organization",
+        status="active",
+    )
+    db_session.add(inst)
+    db_session.commit()
+
+    long_lang = "  TypeScript\x00" + ("X" * 80) + "  "
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == "/app/installations/93001/access_tokens":
+            return httpx.Response(
+                201,
+                json={"token": "ghs_test_tok", "expires_at": "2099-01-01T00:00:00Z"},
+            )
+        if request.url.path == "/installation/repositories":
+            return httpx.Response(
+                200,
+                json={
+                    "total_count": 3,
+                    "repositories": [
+                        {
+                            "id": 101,
+                            "name": "py-service",
+                            "full_name": "lang-org/py-service",
+                            "default_branch": "main",
+                            "private": True,
+                            "archived": False,
+                            "language": "Python",
+                        },
+                        {
+                            "id": 102,
+                            "name": "docs-only",
+                            "full_name": "lang-org/docs-only",
+                            "default_branch": "main",
+                            "private": False,
+                            "archived": False,
+                            "language": None,
+                        },
+                        {
+                            "id": 103,
+                            "name": "long-lang",
+                            "full_name": "lang-org/long-lang",
+                            "default_branch": "main",
+                            "private": False,
+                            "archived": False,
+                            "language": long_lang,
+                        },
+                    ],
+                },
+            )
+        raise AssertionError(f"Unexpected request: {request.url}")
+
+    gh_client = GitHubAppClient(
+        app_id=12345,
+        private_key=_generate_rsa_keypair(),
+        transport=httpx.MockTransport(handler),
+    )
+    try:
+        items = list_installation_repositories(
+            db_session,
+            github_client=gh_client,
+            installation_id=93001,
+            user_id=user.id,
+        )
+        by_id = {item.id: item for item in items}
+        assert by_id[101].language == "Python"
+        assert by_id[102].language is None
+        assert by_id[103].language is not None
+        assert len(by_id[103].language) == 64
+        assert "\x00" not in by_id[103].language
+
+        proj_py = connect_github_repository(
+            db_session,
+            github_client=gh_client,
+            installation_id=93001,
+            user_id=user.id,
+            github_repo_id=101,
+            auto_commit=True,
+        )
+        assert proj_py.primary_language == "Python"
+
+        proj_null = connect_github_repository(
+            db_session,
+            github_client=gh_client,
+            installation_id=93001,
+            user_id=user.id,
+            github_repo_id=102,
+            auto_commit=True,
+        )
+        assert proj_null.primary_language is None
+    finally:
+        gh_client.close()

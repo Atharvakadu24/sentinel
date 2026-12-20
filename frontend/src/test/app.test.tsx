@@ -364,6 +364,9 @@ describe("Sentinel Frontend & API Integration", () => {
     const fetchSpy = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
       const url = String(input);
       if (url.endsWith("/me")) return jsonResponse(TEST_USER);
+      if (url.endsWith("/me/preferences")) {
+        return jsonResponse({ theme: "dark", dense_tables: false, default_run_ai: false });
+      }
       if (url.endsWith("/integrations/github/installations")) {
         return jsonResponse({ items: [], total: 0 });
       }

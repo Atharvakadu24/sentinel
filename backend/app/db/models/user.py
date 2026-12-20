@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 import sqlalchemy as sa
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
-from app.db.base import Base, UUIDPrimaryKeyMixin, utc_now
+from app.db.base import Base, JSONType, UUIDPrimaryKeyMixin, utc_now
 
 if TYPE_CHECKING:
     from app.db.models.project import GitHubInstallation, Project
@@ -29,6 +29,7 @@ class User(Base, UUIDPrimaryKeyMixin):
     github_login: Mapped[str] = mapped_column(sa.Text, nullable=False)
     display_name: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
     avatar_url: Mapped[str | None] = mapped_column(sa.Text, nullable=True)
+    preferences: Mapped[dict[str, Any] | None] = mapped_column(JSONType, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         sa.DateTime(timezone=True),
         nullable=False,

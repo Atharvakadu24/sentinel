@@ -7,8 +7,9 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime
+from typing import Any, Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from app.db.models.user import User
 
@@ -89,3 +90,52 @@ class GitHubAuthSessionResponse(BaseModel):
         ...,
         description="UTC timestamp when the newly issued session expires.",
     )
+
+
+ThemePreference = Literal["dark", "light", "system"]
+
+
+class UserPreferencesResponse(BaseModel):
+    """Validated persistent UI and workflow preferences for the authenticated user."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference = "dark"
+    dense_tables: bool = False
+    default_run_ai: bool = False
+
+    @classmethod
+    def from_stored(cls, raw: dict[str, Any] | None) -> UserPreferencesResponse:
+        """Defensively parse stored JSON preferences, falling back to safe defaults."""
+        if not isinstance(raw, dict):
+            return cls()
+        defaults = cls()
+        theme: ThemePreference = defaults.theme
+        dense_tables = defaults.dense_tables
+        default_run_ai = defaults.default_run_ai
+
+        if "theme" in raw:
+            try:
+                theme = cls.model_validate({"theme": raw["theme"]}).theme
+            except ValidationError:
+                theme = defaults.theme
+        if "dense_tables" in raw and isinstance(raw["dense_tables"], bool):
+            dense_tables = raw["dense_tables"]
+        if "default_run_ai" in raw and isinstance(raw["default_run_ai"], bool):
+            default_run_ai = raw["default_run_ai"]
+
+        return cls(
+            theme=theme,
+            dense_tables=dense_tables,
+            default_run_ai=default_run_ai,
+        )
+
+
+class UserPreferencesUpdateRequest(BaseModel):
+    """Partial update payload for user preferences (extra fields forbidden)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    theme: ThemePreference | None = None
+    dense_tables: bool | None = None
+    default_run_ai: bool | None = None

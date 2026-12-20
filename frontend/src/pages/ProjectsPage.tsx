@@ -13,12 +13,91 @@ import {
 } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, formatRelativeTime } from "@/lib/utils";
-import { Badge } from "@/components/ui/Badge";
+import { Badge, ScanStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { PageTransition, StaggerItem } from "@/components/ui/Motion";
 import { EmptyState, ErrorAlert, LoadingState } from "@/components/ui/StateViews";
 import { useToast } from "@/components/ui/Toast";
+
+const LANGUAGE_DOT_COLORS: Record<string, string> = {
+  Python: "#6FA9A3",
+  TypeScript: "#8CBF9B",
+  JavaScript: "#D9B04A",
+  Go: "#7BC68F",
+  Rust: "#E58A4A",
+};
+
+function ProjectLanguageBadge({ language }: { language?: string | null }) {
+  if (!language) {
+    return (
+      <span className="inline-flex items-center gap-1.5 text-[11px] text-[var(--text-subtle)]">
+        <span className="h-2 w-2 rounded-full bg-[var(--border-strong)]" aria-hidden="true" />
+        Unknown language
+      </span>
+    );
+  }
+  const color = LANGUAGE_DOT_COLORS[language] ?? "var(--accent-sand)";
+  return (
+    <span className="inline-flex items-center gap-1.5 font-mono-code text-[11px] text-[var(--text-muted)]">
+      <span
+        className="h-2 w-2 rounded-full"
+        style={{ backgroundColor: color }}
+        aria-hidden="true"
+      />
+      {language}
+    </span>
+  );
+}
+
+function ProjectLastScanBadge({ project }: { project: { last_scan?: import("@/types/api").ProjectLastScanSummary | null } }) {
+  const ls = project.last_scan;
+  if (!ls) {
+    return <span className="text-[11px] text-[var(--text-subtle)]">No scans yet</span>;
+  }
+  const counts = ls.counts ?? {};
+  const crit = counts.critical ?? 0;
+  const high = counts.high ?? 0;
+  const med = counts.medium ?? 0;
+  const low = counts.low ?? 0;
+  const info = counts.info ?? 0;
+  const sevTotal = crit + high + med + low + info;
+  const totalFindings = counts.findings ?? sevTotal;
+
+  return (
+    <div className="space-y-1.5">
+      <div className="flex items-center justify-between gap-2">
+        <ScanStatusBadge status={ls.status} />
+        <span className="font-mono-code text-[11px] tabular-nums text-[var(--text-muted)]">
+          {totalFindings} {totalFindings === 1 ? "finding" : "findings"} ·{" "}
+          {formatRelativeTime(ls.created_at)}
+        </span>
+      </div>
+      {sevTotal > 0 && (
+        <div
+          className="flex h-1.5 w-full overflow-hidden rounded-full bg-[var(--surface-3)]"
+          title={`critical: ${crit}, high: ${high}, medium: ${med}, low: ${low}, info: ${info}`}
+        >
+          {crit > 0 && (
+            <div style={{ width: `${(crit / sevTotal) * 100}%`, backgroundColor: "var(--severity-critical)" }} />
+          )}
+          {high > 0 && (
+            <div style={{ width: `${(high / sevTotal) * 100}%`, backgroundColor: "var(--severity-high)" }} />
+          )}
+          {med > 0 && (
+            <div style={{ width: `${(med / sevTotal) * 100}%`, backgroundColor: "var(--severity-medium)" }} />
+          )}
+          {low > 0 && (
+            <div style={{ width: `${(low / sevTotal) * 100}%`, backgroundColor: "var(--severity-low)" }} />
+          )}
+          {info > 0 && (
+            <div style={{ width: `${(info / sevTotal) * 100}%`, backgroundColor: "var(--severity-info)" }} />
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
 
 export function ProjectsPage() {
   const queryClient = useQueryClient();
@@ -264,6 +343,7 @@ export function ProjectsPage() {
                                 {repo.full_name}
                               </span>
                               {repo.private && <Badge variant="muted">private</Badge>}
+                              {repo.language && <Badge variant="outline">{repo.language}</Badge>}
                             </div>
                             <span className="text-[11px] text-[var(--text-subtle)]">
                               default branch: {repo.default_branch}
@@ -395,14 +475,18 @@ export function ProjectsPage() {
                         <p className="truncate font-mono-code text-xs text-[var(--text-muted)]">
                           {project.full_name || "Manual workspace"}
                         </p>
+                        <ProjectLanguageBadge language={project.primary_language} />
                       </div>
-                      <div className="flex items-center justify-between border-t border-[var(--border)] pt-3 text-[11px] text-[var(--text-subtle)]">
-                        <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-2)] px-1.5 py-0.5 font-mono-code text-[var(--text-muted)]">
-                          <GitBranch className="h-3 w-3" />
-                          {project.default_branch || "main"}
-                        </span>
-                        <span className="uppercase tracking-wider">{project.kind}</span>
-                        <span>{formatRelativeTime(project.updated_at)}</span>
+                      <div className="space-y-3 border-t border-[var(--border)] pt-3">
+                        <ProjectLastScanBadge project={project} />
+                        <div className="flex items-center justify-between text-[11px] text-[var(--text-subtle)]">
+                          <span className="inline-flex items-center gap-1 rounded bg-[var(--surface-2)] px-1.5 py-0.5 font-mono-code text-[var(--text-muted)]">
+                            <GitBranch className="h-3 w-3" />
+                            {project.default_branch || "main"}
+                          </span>
+                          <span className="uppercase tracking-wider">{project.kind}</span>
+                          <span>{formatRelativeTime(project.updated_at)}</span>
+                        </div>
                       </div>
                     </CardContent>
                   </Card>
@@ -433,7 +517,13 @@ export function ProjectsPage() {
                       {project.full_name || "Manual workspace"}
                     </p>
                   </div>
-                  <div className="flex shrink-0 items-center gap-4 text-[var(--text-subtle)]">
+                  <div className="flex shrink-0 flex-wrap items-center gap-4 text-[var(--text-subtle)]">
+                    <ProjectLanguageBadge language={project.primary_language} />
+                    {project.last_scan ? (
+                      <ScanStatusBadge status={project.last_scan.status} />
+                    ) : (
+                      <span>No scans</span>
+                    )}
                     <span className="inline-flex items-center gap-1 font-mono-code text-[var(--text-muted)]">
                       <GitBranch className="h-3 w-3" />
                       {project.default_branch || "main"}

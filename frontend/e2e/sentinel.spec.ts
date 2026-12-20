@@ -65,6 +65,8 @@ test("complete browser user journey, screenshots, and responsive validation", as
   await page.getByRole("link", { name: "Repositories", exact: true }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible();
+  await expect(page.getByText("Loading repositories...")).toBeHidden({ timeout: 15_000 });
+  await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "repositories.png") });
 
   const callbackPromise = page.waitForResponse(
@@ -206,6 +208,7 @@ test("complete browser user journey, screenshots, and responsive validation", as
   await page.getByRole("link", { name: "Repositories", exact: true }).click();
   await expect(page).toHaveURL(/\/projects$/);
   await expect(page.getByRole("heading", { name: "Repositories" })).toBeVisible();
+  await expect(page.getByText("Loading repositories...")).toBeHidden({ timeout: 15_000 });
   await assertNoHorizontalOverflow(page);
   await page.screenshot({ path: path.join(SCREENSHOTS_DIR, "repositories-light.png") });
 

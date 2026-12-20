@@ -65,6 +65,7 @@ export interface GitHubRepositoryItem {
   private: boolean;
   archived: boolean;
   html_url: string | null;
+  language?: string | null;
   connected: boolean;
   project_id: string | null;
 }
@@ -96,6 +97,15 @@ export interface GitHubPullRequestListResponse {
   per_page: number;
 }
 
+export interface ProjectLastScanSummary {
+  id: string;
+  status: ScanStatus;
+  trigger: ScanTrigger;
+  counts: Record<string, number> | null;
+  created_at: string;
+  finished_at: string | null;
+}
+
 export interface ProjectListItem {
   id: string;
   name: string;
@@ -105,6 +115,8 @@ export interface ProjectListItem {
   github_repo_id: number | null;
   full_name: string | null;
   default_branch: string | null;
+  primary_language?: string | null;
+  last_scan?: ProjectLastScanSummary | null;
   created_at: string;
   updated_at: string;
 }
@@ -192,6 +204,7 @@ export interface FindingListItem {
   status_updated_by: string | null;
   severity: FindingSeverity | null;
   confidence: FindingConfidence | null;
+  in_diff?: boolean | null;
   first_seen_scan_id: string | null;
   last_seen_scan_id: string | null;
   first_seen_at: string;
@@ -265,6 +278,26 @@ export interface DashboardActivityItem {
   created_at: string;
 }
 
+export interface DashboardTrendPoint {
+  date: string;
+  scans: number;
+  critical: number;
+  high: number;
+  medium: number;
+  low: number;
+  info: number;
+}
+
+export interface DashboardDeltas {
+  window_days: number;
+  scans_current: number;
+  scans_previous: number;
+  findings_detected_current: number;
+  findings_detected_previous: number;
+  resolved_current: number;
+  resolved_previous: number;
+}
+
 export interface DashboardSummaryResponse {
   total_projects: number;
   active_projects: number;
@@ -273,4 +306,20 @@ export interface DashboardSummaryResponse {
   severity_counts: SeverityDistribution;
   recent_scans: ScanListItem[];
   recent_activity: DashboardActivityItem[];
+  trends?: DashboardTrendPoint[];
+  deltas?: DashboardDeltas;
+}
+
+export type ThemePreference = "dark" | "light" | "system";
+
+export interface UserPreferencesResponse {
+  theme: ThemePreference;
+  dense_tables: boolean;
+  default_run_ai: boolean;
+}
+
+export interface UserPreferencesUpdateRequest {
+  theme?: ThemePreference;
+  dense_tables?: boolean;
+  default_run_ai?: boolean;
 }

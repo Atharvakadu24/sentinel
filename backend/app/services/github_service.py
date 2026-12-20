@@ -443,6 +443,7 @@ def list_installation_repositories(
                 private=repo.private,
                 archived=repo.archived,
                 html_url=repo.html_url,
+                language=repo.language,
                 connected=linked_project_id is not None,
                 project_id=linked_project_id,
             )
@@ -516,6 +517,7 @@ def connect_github_repository(
         existing_repo_proj.name = effective_name
         existing_repo_proj.full_name = target_repo.full_name
         existing_repo_proj.default_branch = target_repo.default_branch
+        existing_repo_proj.primary_language = target_repo.language
         existing_repo_proj.status = "active"
         existing_repo_proj.deleted_at = None
         existing_repo_proj.updated_at = current_time
@@ -541,6 +543,7 @@ def connect_github_repository(
             github_repo_id=target_repo.id,
             full_name=target_repo.full_name,
             default_branch=target_repo.default_branch,
+            primary_language=target_repo.language,
             status="active",
             created_at=current_time,
             updated_at=current_time,

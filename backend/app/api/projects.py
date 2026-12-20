@@ -41,6 +41,8 @@ from app.services.project_service import (
     ProjectServiceError,
     ProjectValidationError,
     create_manual_project,
+    get_latest_scan_for_project,
+    get_latest_scans_for_projects,
     list_projects,
     soft_delete_project,
     update_project,
@@ -96,8 +98,13 @@ def list_projects_endpoint(
         offset=offset,
     )
 
+    latest_scans = get_latest_scans_for_projects(
+        session,
+        project_ids=[p.id for p in items],
+    )
+
     return PaginatedProjectsResponse(
-        items=[ProjectListItem.from_orm_model(p) for p in items],
+        items=[ProjectListItem.from_orm_model(p, last_scan=latest_scans.get(p.id)) for p in items],
         total=total,
         limit=limit,
         offset=offset,
@@ -113,9 +120,11 @@ def list_projects_endpoint(
 )
 def get_project_endpoint(
     project: Annotated[Project, Depends(verify_project_access)],
+    session: DbSession,
 ) -> ProjectDetailResponse:
     """Retrieve full project details by ID for the authenticated owner."""
-    return ProjectDetailResponse.from_orm_model(project)
+    last_scan = get_latest_scan_for_project(session, project_id=project.id)
+    return ProjectDetailResponse.from_orm_model(project, last_scan=last_scan)
 
 
 @router.post(
@@ -196,7 +205,8 @@ def update_project_endpoint(
             detail="An internal error occurred while updating the project.",
         ) from exc
 
-    return ProjectDetailResponse.from_orm_model(updated)
+    last_scan = get_latest_scan_for_project(session, project_id=updated.id)
+    return ProjectDetailResponse.from_orm_model(updated, last_scan=last_scan)
 
 
 @router.delete(

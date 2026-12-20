@@ -22,6 +22,8 @@ import type {
   ScanListItem,
   ScanStatus,
   ScanTrigger,
+  UserPreferencesResponse,
+  UserPreferencesUpdateRequest,
   UserResponse,
 } from "@/types/api";
 
@@ -166,11 +168,20 @@ export const api = {
       ),
     logout: () => request<void>("/logout", { method: "POST" }),
     logoutAll: () => request<void>("/logout-all", { method: "POST" }),
+    getPreferences: () => request<UserPreferencesResponse>("/me/preferences"),
+    updatePreferences: (body: UserPreferencesUpdateRequest) =>
+      request<UserPreferencesResponse>("/me/preferences", {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      }),
   },
 
   dashboard: {
-    summary: (signal?: AbortSignal) =>
-      request<DashboardSummaryResponse>("/dashboard/summary", { signal }),
+    summary: (days?: number, signal?: AbortSignal) =>
+      request<DashboardSummaryResponse>(
+        days && days !== 14 ? `/dashboard/summary?days=${days}` : "/dashboard/summary",
+        { signal }
+      ),
   },
 
   projects: {

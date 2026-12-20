@@ -189,3 +189,39 @@ def test_drift_detection_identifies_deliberate_schema_mismatch() -> None:
         diff = autogen.compare_metadata(mc, mismatched_metadata)
         assert len(diff) > 0, "compare_metadata failed to detect unmigrated table mismatch!"
         assert any(d[0] == "add_table" and d[1].name == "unmigrated_audit_log" for d in diff)
+
+
+def test_upgrade_from_0003_to_0004_and_downgrade_cycle() -> None:
+    """Verify upgrading from 0003 -> 0004 adds nullable columns and downgrade/re-upgrade works."""
+    cfg = _get_alembic_config()
+    engine = sa.create_engine("sqlite:///:memory:")
+
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+
+        command.upgrade(cfg, "0003")
+        insp_0003 = sa.inspect(conn)
+        assert "primary_language" not in {c["name"] for c in insp_0003.get_columns("projects")}
+        assert "preferences" not in {c["name"] for c in insp_0003.get_columns("users")}
+
+        command.upgrade(cfg, "head")
+        insp_0004 = sa.inspect(conn)
+        proj_cols = {c["name"]: c for c in insp_0004.get_columns("projects")}
+        user_cols = {c["name"]: c for c in insp_0004.get_columns("users")}
+        assert "primary_language" in proj_cols
+        assert proj_cols["primary_language"]["nullable"] is True
+        assert "preferences" in user_cols
+        assert user_cols["preferences"]["nullable"] is True
+
+        mc = MigrationContext.configure(conn)
+        assert autogen.compare_metadata(mc, Base.metadata) == []
+
+        command.downgrade(cfg, "0003")
+        insp_down = sa.inspect(conn)
+        assert "primary_language" not in {c["name"] for c in insp_down.get_columns("projects")}
+        assert "preferences" not in {c["name"] for c in insp_down.get_columns("users")}
+
+        command.upgrade(cfg, "0004")
+        insp_reup = sa.inspect(conn)
+        assert "primary_language" in {c["name"] for c in insp_reup.get_columns("projects")}
+        assert "preferences" in {c["name"] for c in insp_reup.get_columns("users")}

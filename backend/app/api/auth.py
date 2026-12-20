@@ -26,7 +26,13 @@ from fastapi import (
 from fastapi.responses import JSONResponse, RedirectResponse
 
 from app.api.deps import AppSettings, CurrentSession, CurrentUser, DbSession
-from app.schemas.user import GitHubAuthSessionResponse, GitHubAuthUrlResponse, UserResponse
+from app.schemas.user import (
+    GitHubAuthSessionResponse,
+    GitHubAuthUrlResponse,
+    UserPreferencesResponse,
+    UserPreferencesUpdateRequest,
+    UserResponse,
+)
 from app.services.auth_service import (
     OAUTH_TX_COOKIE_NAME,
     SESSION_COOKIE_NAME,
@@ -265,6 +271,53 @@ def get_current_user_endpoint(
 ) -> UserResponse:
     """Retrieve safe profile for the authenticated caller."""
     return UserResponse.from_orm_model(user)
+
+
+@router.get(
+    "/me/preferences",
+    response_model=UserPreferencesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Get user preferences",
+    description="Retrieve persistent UI and workflow preferences for the authenticated user.",
+)
+def get_user_preferences_endpoint(
+    user: CurrentUser,
+    response: Response,
+) -> UserPreferencesResponse:
+    """Return validated preferences for the authenticated user (defaults when NULL)."""
+    _set_no_store_headers(response)
+    return UserPreferencesResponse.from_stored(user.preferences)
+
+
+@router.patch(
+    "/me/preferences",
+    response_model=UserPreferencesResponse,
+    status_code=status.HTTP_200_OK,
+    summary="Update user preferences",
+    description="Partially update persistent UI and workflow preferences for the authenticated user.",
+)
+def update_user_preferences_endpoint(
+    body: UserPreferencesUpdateRequest,
+    user: CurrentUser,
+    session: DbSession,
+    response: Response,
+) -> UserPreferencesResponse:
+    """Validate, merge, and persist partial preference updates for the authenticated user."""
+    current = UserPreferencesResponse.from_stored(user.preferences)
+    updates = body.model_dump(exclude_unset=True)
+    for field_name, val in updates.items():
+        if val is None:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_CONTENT,
+                detail=f"Preference '{field_name}' cannot be null.",
+            )
+
+    merged = current.model_copy(update=updates)
+    user.preferences = merged.model_dump()
+    session.add(user)
+    session.flush()
+    _set_no_store_headers(response)
+    return merged
 
 
 @router.post(

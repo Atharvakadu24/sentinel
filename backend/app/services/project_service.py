@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session
 
 from app.db.base import utc_now
 from app.db.models.project import Project
+from app.db.models.scan import Scan
 from app.db.models.user import User
 from app.schemas.project import ProjectKind, ProjectStatus
 
@@ -84,6 +85,58 @@ def list_projects(
     )
     items = list(session.scalars(stmt).all())
     return items, total
+
+
+def get_latest_scans_for_projects(
+    session: Session,
+    *,
+    project_ids: Sequence[uuid.UUID],
+) -> dict[uuid.UUID, Scan]:
+    """Batch-fetch the single newest Scan per project using a window function (no N+1).
+
+    Latest scan is defined deterministically by (created_at DESC, id DESC) across all
+    persisted scan statuses without substituting a prior successful scan for a newer
+    failed, running, or queued scan.
+    """
+    if not project_ids:
+        return {}
+
+    ranked_subq = (
+        select(
+            Scan.id.label("scan_id"),
+            sa.func.row_number()
+            .over(
+                partition_by=Scan.project_id,
+                order_by=(Scan.created_at.desc(), Scan.id.desc()),
+            )
+            .label("rn"),
+        )
+        .where(Scan.project_id.in_(list(project_ids)))
+        .subquery()
+    )
+
+    stmt = (
+        select(Scan)
+        .join(ranked_subq, Scan.id == ranked_subq.c.scan_id)
+        .where(ranked_subq.c.rn == 1)
+    )
+    scans = list(session.scalars(stmt).all())
+    return {scan.project_id: scan for scan in scans}
+
+
+def get_latest_scan_for_project(
+    session: Session,
+    *,
+    project_id: uuid.UUID,
+) -> Scan | None:
+    """Fetch the single newest Scan for a project ordered by (created_at DESC, id DESC)."""
+    stmt = (
+        select(Scan)
+        .where(Scan.project_id == project_id)
+        .order_by(Scan.created_at.desc(), Scan.id.desc())
+        .limit(1)
+    )
+    return session.scalar(stmt)
 
 
 def _is_project_name_conflict(exc: IntegrityError) -> bool:

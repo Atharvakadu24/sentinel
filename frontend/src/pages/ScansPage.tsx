@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { flexRender, type SortingState } from "@tanstack/react-table";
 import {
   getCoreRowModel,
@@ -11,7 +11,7 @@ import {
 import { Activity, ArrowUpDown } from "lucide-react";
 import { api } from "@/lib/api";
 import { cn, formatDurationMs, formatRelativeTime } from "@/lib/utils";
-import type { ScanListItem, ScanStatus, ScanTrigger } from "@/types/api";
+import type { ScanListItem, ScanStatus, ScanTrigger, UserPreferencesResponse } from "@/types/api";
 import { ReportStatusBadge, ScanStatusBadge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -37,10 +37,12 @@ function useIsDesktop(): boolean {
 export function ScansPage() {
   const isDesktop = useIsDesktop();
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
+  const cachedPrefs = queryClient.getQueryData<UserPreferencesResponse>(["me", "preferences"]);
   const [statusFilter, setStatusFilter] = useState<ScanStatus | "">("");
   const [triggerFilter, setTriggerFilter] = useState<ScanTrigger | "">("");
   const [offset, setOffset] = useState(0);
-  const [dense, setDense] = useState(false);
+  const [dense, setDense] = useState(cachedPrefs?.dense_tables ?? false);
   const [sorting, setSorting] = useState<SortingState>([]);
   const limit = 20;
 

@@ -4,7 +4,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { motion, useReducedMotion } from "framer-motion";
 import { ArrowLeft, RefreshCw, XCircle } from "lucide-react";
 import { api } from "@/lib/api";
-import { formatDurationMs, formatRelativeTime } from "@/lib/utils";
+import { cn, formatDurationMs, formatRelativeTime } from "@/lib/utils";
 import type { FindingSeverity } from "@/types/api";
 import { StaggerItem } from "@/design-system/motion";
 import {
@@ -309,13 +309,23 @@ export function ScanDetailPage() {
                   <StaggerItem key={f.id} index={idx}>
                     <Link
                       to={`/findings/${f.id}`}
-                      className="flex flex-col gap-1.5 px-5 py-3.5 transition-colors hover:bg-[var(--surface-2)] sm:flex-row sm:items-center sm:justify-between"
+                      className={cn(
+                        "flex flex-col gap-1.5 px-5 py-3.5 transition-colors hover:bg-[var(--surface-2)] sm:flex-row sm:items-center sm:justify-between",
+                        f.in_diff === true && "border-l-2 border-[var(--severity-high)]"
+                      )}
                     >
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <SeverityBadge severity={f.severity} />
                           <FindingStatusBadge status={f.status} />
                           <Badge variant="outline">{f.source}</Badge>
+                          {f.in_diff === true ? (
+                            <Badge variant="default">in_diff</Badge>
+                          ) : f.in_diff === false ? (
+                            <Badge variant="muted">pre-existing</Badge>
+                          ) : (
+                            <Badge variant="outline">diff unknown</Badge>
+                          )}
                           <span className="truncate text-sm font-medium text-[var(--text)]">
                             {f.title}
                           </span>

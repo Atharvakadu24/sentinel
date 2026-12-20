@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import uuid
+from datetime import date as dt_date
 from datetime import datetime
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -20,6 +21,34 @@ class SeverityDistribution(BaseModel):
     medium: int = Field(default=0, ge=0)
     low: int = Field(default=0, ge=0)
     info: int = Field(default=0, ge=0)
+
+
+class DashboardTrendPoint(BaseModel):
+    """Daily completed-scan and observed-finding counts for one UTC calendar day."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    date: dt_date
+    scans: int = Field(default=0, ge=0)
+    critical: int = Field(default=0, ge=0)
+    high: int = Field(default=0, ge=0)
+    medium: int = Field(default=0, ge=0)
+    low: int = Field(default=0, ge=0)
+    info: int = Field(default=0, ge=0)
+
+
+class DashboardDeltas(BaseModel):
+    """Comparison counts between the current N-day window and the preceding N-day window."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    window_days: int = Field(..., ge=7, le=90)
+    scans_current: int = Field(default=0, ge=0)
+    scans_previous: int = Field(default=0, ge=0)
+    findings_detected_current: int = Field(default=0, ge=0)
+    findings_detected_previous: int = Field(default=0, ge=0)
+    resolved_current: int = Field(default=0, ge=0)
+    resolved_previous: int = Field(default=0, ge=0)
 
 
 class DashboardActivityItem(BaseModel):
@@ -51,3 +80,5 @@ class DashboardSummaryResponse(BaseModel):
     severity_counts: SeverityDistribution
     recent_scans: list[ScanListItem]
     recent_activity: list[DashboardActivityItem]
+    trends: list[DashboardTrendPoint]
+    deltas: DashboardDeltas

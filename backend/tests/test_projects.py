@@ -532,11 +532,15 @@ class TestGetProjectEndpoint:
             "github_repo_id",
             "full_name",
             "default_branch",
+            "primary_language",
+            "last_scan",
             "settings",
             "created_at",
             "updated_at",
         }
         assert set(data.keys()) == expected_keys
+        assert data["primary_language"] is None
+        assert data["last_scan"] is None
 
     def test_get_project_github_metadata_success(
         self,
@@ -2002,3 +2006,298 @@ class TestDeleteProjectEndpoint:
         refreshed = db_session.get(Project, project.id)
         assert refreshed is not None
         assert refreshed.deleted_at is None
+
+
+class TestProjectLastScanMetadata:
+    """Tests for Slice 2: safe last_scan metadata on project list and detail responses."""
+
+    def test_project_without_scans_returns_null_last_scan(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_user: User,
+    ) -> None:
+        """Project with zero scans returns last_scan: null on both list and detail."""
+        project = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="no-scans-proj",
+            status="active",
+        )
+        db_session.add(project)
+        db_session.commit()
+
+        list_resp = client.get("/api/v1/projects")
+        assert list_resp.status_code == 200
+        item = next(p for p in list_resp.json()["items"] if p["id"] == str(project.id))
+        assert item["last_scan"] is None
+
+        detail_resp = client.get(f"/api/v1/projects/{project.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["last_scan"] is None
+
+    def test_project_with_one_scan_exposes_safe_last_scan_fields(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_user: User,
+    ) -> None:
+        """Single scan populates id, status, trigger, counts, created_at, finished_at without leaking errors."""
+        project = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="one-scan-proj",
+            status="active",
+        )
+        db_session.add(project)
+        db_session.flush()
+
+        created_ts = utc_now() - timedelta(minutes=5)
+        finished_ts = utc_now() - timedelta(minutes=4)
+        scan = Scan(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            trigger="manual",
+            trigger_key=f"one-scan-{uuid.uuid4()}",
+            status="succeeded",
+            counts={"findings": 3, "critical": 1, "high": 1, "medium": 1, "low": 0, "info": 0},
+            error_code="INTERNAL_SECRET_DIAGNOSTIC",
+            error_message="Should never appear in project last_scan",
+            created_at=created_ts,
+            finished_at=finished_ts,
+        )
+        db_session.add(scan)
+        db_session.commit()
+
+        list_resp = client.get("/api/v1/projects")
+        assert list_resp.status_code == 200
+        item = next(p for p in list_resp.json()["items"] if p["id"] == str(project.id))
+        last_scan = item["last_scan"]
+        assert last_scan is not None
+        assert set(last_scan.keys()) == {
+            "id",
+            "status",
+            "trigger",
+            "counts",
+            "created_at",
+            "finished_at",
+        }
+        assert last_scan["id"] == str(scan.id)
+        assert last_scan["status"] == "succeeded"
+        assert last_scan["trigger"] == "manual"
+        assert last_scan["counts"] == {
+            "findings": 3,
+            "critical": 1,
+            "high": 1,
+            "medium": 1,
+            "low": 0,
+            "info": 0,
+        }
+        assert last_scan["finished_at"] is not None
+
+        detail_resp = client.get(f"/api/v1/projects/{project.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["last_scan"] == last_scan
+
+    def test_project_with_multiple_scans_selects_newest_even_if_failed(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_user: User,
+    ) -> None:
+        """Latest scan is strictly newest by created_at DESC; never substitutes older succeeded scan."""
+        project = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="multi-scan-proj",
+            status="active",
+        )
+        db_session.add(project)
+        db_session.flush()
+
+        older_succeeded = Scan(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            trigger="manual",
+            trigger_key=f"older-{uuid.uuid4()}",
+            status="succeeded",
+            counts={"findings": 1, "high": 1},
+            created_at=utc_now() - timedelta(minutes=20),
+            finished_at=utc_now() - timedelta(minutes=19),
+        )
+        newer_failed = Scan(
+            id=uuid.uuid4(),
+            project_id=project.id,
+            trigger="rerun",
+            trigger_key=f"newer-{uuid.uuid4()}",
+            status="failed",
+            counts=None,
+            created_at=utc_now() - timedelta(minutes=2),
+            finished_at=utc_now() - timedelta(minutes=1),
+        )
+        db_session.add_all([older_succeeded, newer_failed])
+        db_session.commit()
+
+        list_resp = client.get("/api/v1/projects")
+        assert list_resp.status_code == 200
+        item = next(p for p in list_resp.json()["items"] if p["id"] == str(project.id))
+        assert item["last_scan"]["id"] == str(newer_failed.id)
+        assert item["last_scan"]["status"] == "failed"
+        assert item["last_scan"]["trigger"] == "rerun"
+
+        detail_resp = client.get(f"/api/v1/projects/{project.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["last_scan"]["id"] == str(newer_failed.id)
+
+    def test_project_latest_scan_deterministic_tie_break_by_id_desc(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_user: User,
+    ) -> None:
+        """When two scans share the exact created_at timestamp, id DESC wins deterministically."""
+        project = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="tie-break-proj",
+            status="active",
+        )
+        db_session.add(project)
+        db_session.flush()
+
+        same_ts = utc_now() - timedelta(minutes=10)
+        low_id = uuid.UUID("00000000-0000-0000-0000-000000000001")
+        high_id = uuid.UUID("ffffffff-ffff-ffff-ffff-ffffffffffff")
+
+        scan_low = Scan(
+            id=low_id,
+            project_id=project.id,
+            trigger="manual",
+            trigger_key=f"tie-low-{uuid.uuid4()}",
+            status="succeeded",
+            created_at=same_ts,
+        )
+        scan_high = Scan(
+            id=high_id,
+            project_id=project.id,
+            trigger="manual",
+            trigger_key=f"tie-high-{uuid.uuid4()}",
+            status="running",
+            created_at=same_ts,
+        )
+        db_session.add_all([scan_low, scan_high])
+        db_session.commit()
+
+        detail_resp = client.get(f"/api/v1/projects/{project.id}")
+        assert detail_resp.status_code == 200
+        assert detail_resp.json()["last_scan"]["id"] == str(high_id)
+        assert detail_resp.json()["last_scan"]["status"] == "running"
+
+    def test_list_projects_batches_last_scan_without_n_plus_one_queries(
+        self,
+        client: TestClient,
+        db_session: Session,
+        sample_user: User,
+        test_engine: Engine,
+    ) -> None:
+        """Listing multiple projects executes a bounded constant number of SQL queries (no N+1)."""
+        for idx in range(5):
+            proj = Project(
+                owner_user_id=sample_user.id,
+                kind="manual",
+                name=f"batch-proj-{idx}",
+                status="active",
+            )
+            db_session.add(proj)
+            db_session.flush()
+            db_session.add(
+                Scan(
+                    id=uuid.uuid4(),
+                    project_id=proj.id,
+                    trigger="manual",
+                    trigger_key=f"batch-{idx}-{uuid.uuid4()}",
+                    status="succeeded",
+                    counts={"findings": idx},
+                )
+            )
+        db_session.commit()
+
+        select_statements: list[str] = []
+
+        def count_selects(
+            conn: Any,
+            cursor: Any,
+            statement: str,
+            parameters: Any,
+            context: Any,
+            executemany: bool,
+        ) -> None:
+            if statement.lstrip().upper().startswith("SELECT"):
+                select_statements.append(statement)
+
+        event.listen(test_engine, "before_cursor_execute", count_selects)
+        try:
+            resp = client.get("/api/v1/projects?limit=20")
+        finally:
+            event.remove(test_engine, "before_cursor_execute", count_selects)
+
+        assert resp.status_code == 200
+        assert len(resp.json()["items"]) == 5
+        # Auth session lookup (1-2) + count + projects list + 1 batched window query <= 5 SELECTs
+        assert len(select_statements) <= 5
+
+    def test_last_scan_respects_tenant_isolation_and_soft_delete(
+        self,
+        client: TestClient,
+        other_client: TestClient,
+        db_session: Session,
+        sample_user: User,
+        other_user: User,
+    ) -> None:
+        """Foreign tenant projects and soft-deleted projects are isolated and excluded."""
+        alice_proj = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="alice-isolated",
+            status="active",
+        )
+        bob_proj = Project(
+            owner_user_id=other_user.id,
+            kind="manual",
+            name="bob-isolated",
+            status="active",
+        )
+        deleted_proj = Project(
+            owner_user_id=sample_user.id,
+            kind="manual",
+            name="alice-deleted",
+            status="active",
+            deleted_at=utc_now(),
+        )
+        db_session.add_all([alice_proj, bob_proj, deleted_proj])
+        db_session.flush()
+
+        bob_scan = Scan(
+            id=uuid.uuid4(),
+            project_id=bob_proj.id,
+            trigger="manual",
+            trigger_key=f"bob-{uuid.uuid4()}",
+            status="succeeded",
+            counts={"findings": 99},
+        )
+        db_session.add(bob_scan)
+        db_session.commit()
+
+        alice_list = client.get("/api/v1/projects")
+        assert alice_list.status_code == 200
+        alice_ids = {item["id"] for item in alice_list.json()["items"]}
+        assert str(alice_proj.id) in alice_ids
+        assert str(bob_proj.id) not in alice_ids
+        assert str(deleted_proj.id) not in alice_ids
+        alice_item = next(
+            item for item in alice_list.json()["items"] if item["id"] == str(alice_proj.id)
+        )
+        assert alice_item["last_scan"] is None
+
+        assert other_client.get(f"/api/v1/projects/{alice_proj.id}").status_code == 404
+        assert client.get(f"/api/v1/projects/{deleted_proj.id}").status_code == 404

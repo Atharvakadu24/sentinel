@@ -92,6 +92,11 @@ class GitHubRepositoryItem(BaseModel):
     private: bool = Field(..., description="Whether the GitHub repository is private.")
     archived: bool = Field(..., description="Whether the GitHub repository is archived.")
     html_url: str | None = Field(default=None, description="GitHub repository web URL.")
+    language: str | None = Field(
+        default=None,
+        max_length=64,
+        description="Primary repository language reported by GitHub, if any.",
+    )
     connected: bool = Field(
         default=False, description="True if currently connected to an active Sentinel project."
     )

@@ -267,6 +267,7 @@ class GitHubRepositoryInfo:
     private: bool
     archived: bool = False
     html_url: str | None = None
+    language: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1247,6 +1248,7 @@ class GitHubAppClient(GitHubOAuthClient):
         private = item.get("private", False)
         archived = item.get("archived", False)
         html_url = item.get("html_url")
+        raw_language = item.get("language")
 
         if isinstance(repo_id, bool) or not isinstance(repo_id, int) or repo_id <= 0:
             raise GitHubClientError("Repository payload missing valid numeric 'id'")
@@ -1257,6 +1259,12 @@ class GitHubAppClient(GitHubOAuthClient):
         if not isinstance(default_branch, str) or not default_branch.strip():
             default_branch = "main"
 
+        clean_language: str | None = None
+        if isinstance(raw_language, str):
+            stripped = "".join(ch for ch in raw_language.strip() if ch.isprintable()).strip()
+            if stripped:
+                clean_language = stripped[:64]
+
         return GitHubRepositoryInfo(
             id=repo_id,
             name=name.strip(),
@@ -1265,6 +1273,7 @@ class GitHubAppClient(GitHubOAuthClient):
             private=bool(private),
             archived=bool(archived),
             html_url=html_url.strip() if isinstance(html_url, str) and html_url.strip() else None,
+            language=clean_language,
         )
 
     def list_installation_repositories(self, installation_id: int) -> list[GitHubRepositoryInfo]:

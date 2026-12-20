@@ -1,14 +1,17 @@
-import { useQuery } from "@tanstack/react-query";
-import { Github, Lock, LogOut, Monitor, Moon, Shield, ShieldCheck, Sun } from "lucide-react";
+import { useEffect, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Github, Lock, LogOut, Monitor, Moon, Save, Shield, ShieldCheck, Sun } from "lucide-react";
 import { useAuth } from "@/context/AuthContext";
 import { api } from "@/lib/api";
+import type { ThemePreference, UserPreferencesResponse } from "@/types/api";
 import { SegmentedControl, type SegmentedOption } from "@/design-system/SegmentedControl";
-import { useTheme, type ThemePreference } from "@/design-system/ThemeContext";
+import { useTheme } from "@/design-system/ThemeContext";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/Card";
 import { PageTransition } from "@/components/ui/Motion";
 import { EmptyState, ErrorAlert, LoadingState } from "@/components/ui/StateViews";
+import { useToast } from "@/components/ui/Toast";
 
 const THEME_OPTIONS: SegmentedOption<ThemePreference>[] = [
   {
@@ -34,19 +37,62 @@ const THEME_OPTIONS: SegmentedOption<ThemePreference>[] = [
 export function SettingsPage() {
   const { user, logout, logoutAll } = useAuth();
   const { preference, setTheme } = useTheme();
+  const queryClient = useQueryClient();
+  const { notify } = useToast();
 
   const installationsQuery = useQuery({
     queryKey: ["github", "installations"],
     queryFn: () => api.github.listInstallations(),
   });
 
+  const preferencesQuery = useQuery({
+    queryKey: ["me", "preferences"],
+    queryFn: () => api.auth.getPreferences(),
+  });
+
+  const [draft, setDraft] = useState<UserPreferencesResponse>({
+    theme: preference,
+    dense_tables: false,
+    default_run_ai: false,
+  });
+
+  useEffect(() => {
+    if (preferencesQuery.data) {
+      setDraft(preferencesQuery.data);
+    }
+  }, [preferencesQuery.data]);
+
+  const saved = preferencesQuery.data;
+  const isDirty = Boolean(
+    saved &&
+      (draft.theme !== saved.theme ||
+        draft.dense_tables !== saved.dense_tables ||
+        draft.default_run_ai !== saved.default_run_ai)
+  );
+
+  const saveMutation = useMutation({
+    mutationFn: (payload: UserPreferencesResponse) => api.auth.updatePreferences(payload),
+    onSuccess: (updated) => {
+      queryClient.setQueryData(["me", "preferences"], updated);
+      setDraft(updated);
+      setTheme(updated.theme);
+      notify("Preferences saved.");
+    },
+  });
+
+  const handleReset = () => {
+    if (!saved) return;
+    setDraft(saved);
+    setTheme(saved.theme);
+  };
+
   return (
     <PageTransition>
-      <div className="space-y-6">
+      <div className="space-y-6 pb-16">
         <div>
           <h1 className="font-serif-display text-3xl text-[var(--text)]">Settings</h1>
           <p className="mt-0.5 text-xs text-[var(--text-muted)]">
-            Account session controls, GitHub App installations, and isolation posture.
+            Account session controls, GitHub App installations, and persistent workspace preferences.
           </p>
         </div>
 
@@ -133,22 +179,82 @@ export function SettingsPage() {
           </CardContent>
         </Card>
 
-        {/* Appearance */}
+        {/* Persisted Workspace Preferences */}
         <Card>
           <CardHeader>
-            <CardTitle>Appearance</CardTitle>
+            <CardTitle>Appearance &amp; Workspace Preferences</CardTitle>
             <CardDescription>
-              Choose between Moss &amp; Ember Dark, Paper Light, or your OS color preference.
+              Saved to your Sentinel user profile and synced across sessions.
             </CardDescription>
           </CardHeader>
-          <CardContent>
-            <SegmentedControl
-              label="Theme preference"
-              options={THEME_OPTIONS}
-              value={preference}
-              onChange={setTheme}
-              className="sm:grid-cols-3"
-            />
+          <CardContent className="space-y-5">
+            {preferencesQuery.isLoading ? (
+              <LoadingState label="Loading preferences..." />
+            ) : preferencesQuery.isError ? (
+              <ErrorAlert
+                error={preferencesQuery.error}
+                onRetry={() => void preferencesQuery.refetch()}
+              />
+            ) : (
+              <>
+                {saveMutation.isError && <ErrorAlert error={saveMutation.error} />}
+
+                <div className="space-y-2">
+                  <div className="text-xs font-medium text-[var(--text)]">Theme preference</div>
+                  <SegmentedControl
+                    label="Theme preference"
+                    options={THEME_OPTIONS}
+                    value={draft.theme}
+                    onChange={(next) => {
+                      setDraft((d) => ({ ...d, theme: next }));
+                      setTheme(next);
+                    }}
+                    className="sm:grid-cols-3"
+                  />
+                </div>
+
+                <div className="divide-y divide-[var(--border)] rounded-[10px] border border-[var(--border)] bg-[var(--surface-2)]">
+                  <label className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text)]">
+                        Compact / dense scan tables
+                      </div>
+                      <div className="text-[11px] text-[var(--text-subtle)]">
+                        Default to compact row spacing on the Scans list view.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.dense_tables}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, dense_tables: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded border-[var(--border)] accent-[var(--primary)]"
+                    />
+                  </label>
+
+                  <label className="flex cursor-pointer items-center justify-between gap-4 px-4 py-3">
+                    <div>
+                      <div className="text-xs font-medium text-[var(--text)]">
+                        Default AI second review for manual scans
+                      </div>
+                      <div className="text-[11px] text-[var(--text-subtle)]">
+                        Pre-checks the manual-scan AI toggle when enabled on the server; never
+                        overrides scanner isolation or server-side AI_ENABLED policy.
+                      </div>
+                    </div>
+                    <input
+                      type="checkbox"
+                      checked={draft.default_run_ai}
+                      onChange={(e) =>
+                        setDraft((d) => ({ ...d, default_run_ai: e.target.checked }))
+                      }
+                      className="h-4 w-4 rounded border-[var(--border)] accent-[var(--primary)]"
+                    />
+                  </label>
+                </div>
+              </>
+            )}
           </CardContent>
         </Card>
 
@@ -183,6 +289,39 @@ export function SettingsPage() {
             </div>
           </CardContent>
         </Card>
+
+        {/* Sticky Save Bar */}
+        {isDirty && (
+          <div
+            role="region"
+            aria-label="Unsaved preferences"
+            className="sticky bottom-4 z-20 flex flex-wrap items-center justify-between gap-3 rounded-[10px] border border-[var(--border-strong)] bg-[var(--surface-1)] px-4 py-3 shadow-[var(--shadow-raised)]"
+          >
+            <span className="text-xs font-medium text-[var(--text)]">
+              You have unsaved preference changes.
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={handleReset}
+                disabled={saveMutation.isPending}
+              >
+                Reset
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                onClick={() => saveMutation.mutate(draft)}
+                disabled={saveMutation.isPending}
+              >
+                <Save className="h-3.5 w-3.5" />
+                {saveMutation.isPending ? "Saving..." : "Save Preferences"}
+              </Button>
+            </div>
+          </div>
+        )}
       </div>
     </PageTransition>
   );
