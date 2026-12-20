@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session, sessionmaker
 from app.db.session import _create_engine_instance, get_session_factory
 
 POSTGRES_TEST_ENV_VAR = "SENTINEL_TEST_DATABASE_URL"
-EXPECTED_TEST_ALEMBIC_REVISION = "0004"
+EXPECTED_TEST_ALEMBIC_REVISION = "0005"
 ALLOWED_POSTGRES_TEST_HOSTS = frozenset({"127.0.0.1", "localhost"})
 EXACT_POSTGRES_TEST_DB = "sentinel_migration_test"
 

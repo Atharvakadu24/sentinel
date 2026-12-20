@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import hashlib
 import uuid
+from collections.abc import Callable
 from typing import Annotated
 from urllib.parse import urlparse
 
@@ -21,6 +22,7 @@ from app.db.models.project import Project
 from app.db.models.scan import Scan
 from app.db.models.user import User, UserSession
 from app.db.session import get_db_session
+from app.services.rate_limit_service import RateLimitCategory, enforce_rate_limit
 
 DbSession = Annotated[Session, Depends(get_db_session)]
 AppSettings = Annotated[Settings, Depends(get_settings)]
@@ -247,3 +249,43 @@ def verify_scan_access(
         )
 
     return scan
+
+
+def require_ip_rate_limit(category: RateLimitCategory) -> Callable[..., None]:
+    """Build a FastAPI dependency enforcing IP-keyed rate limiting for a category."""
+
+    def _dependency(
+        request: Request,
+        session: DbSession,
+        settings: AppSettings,
+    ) -> None:
+        enforce_rate_limit(
+            request=request,
+            session=session,
+            settings=settings,
+            category=category,
+            scope="ip",
+        )
+
+    return _dependency
+
+
+def require_user_rate_limit(category: RateLimitCategory) -> Callable[..., None]:
+    """Build a FastAPI dependency enforcing user-keyed rate limiting after authentication."""
+
+    def _dependency(
+        request: Request,
+        session: DbSession,
+        settings: AppSettings,
+        user: CurrentUser,
+    ) -> None:
+        enforce_rate_limit(
+            request=request,
+            session=session,
+            settings=settings,
+            category=category,
+            scope="user",
+            identity_override=str(user.id),
+        )
+
+    return _dependency

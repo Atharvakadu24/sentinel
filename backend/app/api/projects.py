@@ -16,7 +16,12 @@ from typing import Annotated, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response, status
 
-from app.api.deps import CurrentUser, DbSession, verify_project_access
+from app.api.deps import (
+    CurrentUser,
+    DbSession,
+    require_user_rate_limit,
+    verify_project_access,
+)
 from app.api.github import GitHubClientDep, _raise_upstream_http
 from app.db.models.project import Project
 from app.schemas.github import GitHubPullRequestListResponse
@@ -48,7 +53,7 @@ from app.services.project_service import (
     update_project,
 )
 
-router = APIRouter(tags=["projects"])
+router = APIRouter(tags=["projects"], dependencies=[Depends(require_user_rate_limit("api"))])
 
 
 @router.get(

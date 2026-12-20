@@ -5,10 +5,10 @@ from __future__ import annotations
 from datetime import UTC, date, datetime, time, timedelta
 from typing import Annotated, Any
 
-from fastapi import APIRouter, Query, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy import func, select
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, require_user_rate_limit
 from app.db.base import utc_now
 from app.db.models.finding import Finding, FindingStatusHistory
 from app.db.models.project import Project
@@ -22,7 +22,7 @@ from app.schemas.dashboard import (
 )
 from app.schemas.scan import ScanListItem
 
-router = APIRouter(tags=["dashboard"])
+router = APIRouter(tags=["dashboard"], dependencies=[Depends(require_user_rate_limit("api"))])
 
 _ELIGIBLE_SCAN_STATUSES = ("succeeded", "partial")
 _RESOLVED_TO_STATUSES = ("fixed", "accepted", "dismissed", "false_positive")

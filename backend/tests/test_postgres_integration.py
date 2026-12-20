@@ -1203,3 +1203,105 @@ class TestPostgresLockOrderingAndConcurrency:
             assert j1.status == "failed"
             assert "superseded" in (j1.last_error or "").lower()
             assert j1.locked_by is None
+
+
+class TestPostgresRateLimitConcurrency:
+    """Verify PostgreSQL atomic UPSERT and bounded ctid cleanup under concurrency."""
+
+    def test_concurrent_postgres_upsert_and_cleanup(
+        self,
+        pg_session_factory: sessionmaker[Session],
+    ) -> None:
+        from concurrent.futures import ThreadPoolExecutor
+        from datetime import UTC, datetime
+
+        from fastapi import HTTPException
+        from starlette.requests import Request
+
+        from app.core.config import Settings
+        from app.db.models.rate_limit import RateLimitBucket
+        from app.services.rate_limit_service import build_bucket_key, enforce_rate_limit
+
+        settings = Settings(RATE_LIMIT_AUTH_LIMIT=4, RATE_LIMIT_AUTH_WINDOW_SEC=60)
+        identity = f"pg-concurrency-{uuid.uuid4()}"
+        expired_key = build_bucket_key("auth", "ip", f"expired-{uuid.uuid4()}")
+        live_key = build_bucket_key("auth", "ip", identity)
+        req = Request(
+            {
+                "type": "http",
+                "method": "GET",
+                "path": "/api/v1/auth/github/login",
+                "headers": [],
+                "client": ("198.51.100.88", 12345),
+            }
+        )
+
+        # Seed an expired row to verify PostgreSQL ctid bounded cleanup
+        with session_scope(pg_session_factory) as seed:
+            seed.add(
+                RateLimitBucket(
+                    bucket_key=expired_key,
+                    window_start=1_600_000_000,
+                    request_count=3,
+                    expires_at=datetime.fromtimestamp(1_600_000_060, tz=UTC),
+                )
+            )
+
+        def _hit(_idx: int) -> int:
+            with pg_session_factory() as session:
+                try:
+                    enforce_rate_limit(
+                        request=req,
+                        session=session,
+                        settings=settings,
+                        category="auth",
+                        identity_override=identity,
+                        now_epoch=1_700_000_200,
+                    )
+                    return 200
+                except HTTPException as exc:
+                    return exc.status_code
+
+        try:
+            with ThreadPoolExecutor(max_workers=6) as pool:
+                statuses = list(pool.map(_hit, range(7)))
+            assert statuses.count(200) == 4
+            assert statuses.count(429) == 3
+
+            # Trigger cleanup using a fresh identity and confirm expired row is deleted while live row remains
+            cleanup_identity = f"pg-cleanup-{uuid.uuid4()}"
+            cleanup_key = build_bucket_key("auth", "ip", cleanup_identity)
+            with pg_session_factory() as session:
+                enforce_rate_limit(
+                    request=req,
+                    session=session,
+                    settings=settings,
+                    category="auth",
+                    identity_override=cleanup_identity,
+                    now_epoch=1_700_000_205,
+                    force_cleanup=True,
+                )
+            with pg_session_factory() as check:
+                assert (
+                    check.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(RateLimitBucket)
+                        .where(RateLimitBucket.bucket_key == expired_key)
+                    )
+                    == 0
+                )
+                assert (
+                    check.scalar(
+                        sa.select(sa.func.count())
+                        .select_from(RateLimitBucket)
+                        .where(RateLimitBucket.bucket_key == live_key)
+                    )
+                    == 1
+                )
+        finally:
+            with session_scope(pg_session_factory) as cleanup:
+                cleanup.execute(
+                    sa.delete(RateLimitBucket).where(
+                        RateLimitBucket.bucket_key.in_([expired_key, live_key, cleanup_key])
+                    )
+                )

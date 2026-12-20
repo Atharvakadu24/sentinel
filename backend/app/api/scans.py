@@ -13,11 +13,12 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
 from app.api.deps import (
     CurrentUser,
     DbSession,
+    require_user_rate_limit,
     verify_project_access,
     verify_scan_access,
 )
@@ -63,6 +64,7 @@ router = APIRouter(tags=["scans"])
     "/projects/{project_id}/scans/manual",
     response_model=ScanCreateResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_user_rate_limit("scan"))],
     summary="Enqueue manual scan batch",
     description="Synchronously validates submitted files and atomically enqueues a scan and background job.",
 )
@@ -126,6 +128,7 @@ def create_manual_scan_endpoint(
     "/projects/{project_id}/scans/pr",
     response_model=ScanCreateResponse,
     status_code=status.HTTP_202_ACCEPTED,
+    dependencies=[Depends(require_user_rate_limit("scan"))],
     summary="Enqueue pull request scan",
     description="Fetches pull request metadata from GitHub and atomically enqueues a PR scan and background job.",
 )
@@ -178,6 +181,7 @@ def create_pr_scan_endpoint(
     "/projects/{project_id}/scans",
     response_model=PaginatedScansResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="List project scans",
     description="Retrieve paginated scans for a project with filters and deterministic ordering.",
 )
@@ -247,6 +251,7 @@ def list_project_scans_endpoint(
     "/scans",
     response_model=PaginatedScansResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="List scans across projects",
     description="Retrieve paginated scans belonging to the authenticated user across projects.",
 )
@@ -320,6 +325,7 @@ def list_user_scans_endpoint(
     "/scans/{scan_id}/findings",
     response_model=PaginatedFindingsResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="List scan findings",
     description="Retrieve paginated findings observed in a specific scan with filters, text search, and deterministic ordering.",
     tags=["scans", "findings"],
@@ -405,6 +411,7 @@ def list_scan_findings_endpoint(
     "/scans/{scan_id}",
     response_model=ScanDetailResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="Get scan details",
     description="Retrieve current scan status, execution timing, skipped files, and finding counts.",
 )
@@ -422,6 +429,7 @@ def get_scan_endpoint(
     "/scans/{scan_id}/cancel",
     response_model=ScanDetailResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("scan"))],
     summary="Cancel scan",
     description="Cancel a queued or running scan owned by the authenticated user.",
 )

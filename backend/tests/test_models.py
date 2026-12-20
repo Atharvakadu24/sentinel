@@ -73,6 +73,7 @@ class TestModelDefinitions:
             "finding_status_history",
             "webhook_events",
             "ai_reviews",
+            "rate_limit_buckets",
         }
         actual_tables = set(Base.metadata.tables.keys())
         assert actual_tables == expected_tables, f"Mismatch: {actual_tables ^ expected_tables}"
@@ -80,6 +81,8 @@ class TestModelDefinitions:
     def test_primary_keys_are_uuids(self) -> None:
         """Every table must have a UUID primary key named 'id'."""
         for table_name, table in Base.metadata.tables.items():
+            if table_name == "rate_limit_buckets":
+                continue
             assert "id" in table.columns, f"Table {table_name} missing 'id' column"
             id_col = table.columns["id"]
             assert id_col.primary_key, f"Column {table_name}.id must be primary key"

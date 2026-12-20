@@ -12,9 +12,15 @@ from __future__ import annotations
 import uuid
 from typing import Annotated
 
-from fastapi import APIRouter, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 
-from app.api.deps import CurrentUser, DbSession, verify_finding_access, verify_project_access
+from app.api.deps import (
+    CurrentUser,
+    DbSession,
+    require_user_rate_limit,
+    verify_finding_access,
+    verify_project_access,
+)
 from app.domain.findings import FindingSeverity, FindingSource, FindingStatus
 from app.schemas.finding import (
     FindingDetailResponse,
@@ -35,7 +41,7 @@ from app.services.finding_service import (
     update_finding_status,
 )
 
-router = APIRouter(tags=["findings"])
+router = APIRouter(tags=["findings"], dependencies=[Depends(require_user_rate_limit("api"))])
 
 
 @router.get(

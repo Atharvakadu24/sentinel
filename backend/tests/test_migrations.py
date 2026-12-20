@@ -51,6 +51,7 @@ def test_offline_migration_sql_generation() -> None:
         "CREATE TABLE ai_reviews",
         "CREATE TABLE github_install_states",
         "CREATE TABLE auth_login_states",
+        "CREATE TABLE rate_limit_buckets",
     ]
 
     for expected in expected_tables:
@@ -132,6 +133,7 @@ def test_disposable_infrastructure_migration_lifecycle() -> None:
             "ai_reviews",
             "github_install_states",
             "auth_login_states",
+            "rate_limit_buckets",
             "alembic_version",
         }
         assert expected_tables.issubset(tables)
@@ -225,3 +227,33 @@ def test_upgrade_from_0003_to_0004_and_downgrade_cycle() -> None:
         insp_reup = sa.inspect(conn)
         assert "primary_language" in {c["name"] for c in insp_reup.get_columns("projects")}
         assert "preferences" in {c["name"] for c in insp_reup.get_columns("users")}
+
+
+def test_upgrade_from_0004_to_0005_and_downgrade_cycle() -> None:
+    """Verify upgrading from 0004 -> 0005 creates rate_limit_buckets and downgrade/re-upgrade works."""
+    cfg = _get_alembic_config()
+    engine = sa.create_engine("sqlite:///:memory:")
+
+    with engine.connect() as conn:
+        cfg.attributes["connection"] = conn
+
+        command.upgrade(cfg, "0004")
+        insp_0004 = sa.inspect(conn)
+        assert "rate_limit_buckets" not in set(insp_0004.get_table_names())
+
+        command.upgrade(cfg, "0005")
+        insp_0005 = sa.inspect(conn)
+        assert "rate_limit_buckets" in set(insp_0005.get_table_names())
+        idx_names = {idx["name"] for idx in insp_0005.get_indexes("rate_limit_buckets")}
+        assert "ix_rate_limit_buckets_expires_at" in idx_names
+
+        mc = MigrationContext.configure(conn)
+        assert autogen.compare_metadata(mc, Base.metadata) == []
+
+        command.downgrade(cfg, "0004")
+        insp_down = sa.inspect(conn)
+        assert "rate_limit_buckets" not in set(insp_down.get_table_names())
+
+        command.upgrade(cfg, "0005")
+        insp_reup = sa.inspect(conn)
+        assert "rate_limit_buckets" in set(insp_reup.get_table_names())

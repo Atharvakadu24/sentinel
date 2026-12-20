@@ -18,6 +18,7 @@ from app.db.models.finding import Finding, FindingStatusHistory
 from app.db.models.github import GitHubInstallState
 from app.db.models.observability import AIReview, WebhookEvent
 from app.db.models.project import GitHubInstallation, Project
+from app.db.models.rate_limit import RateLimitBucket
 from app.db.models.scan import Job, Scan, ScanFinding
 from app.db.models.user import AuthLoginState, User, UserSession
 
@@ -30,6 +31,7 @@ __all__ = [
     "GitHubInstallation",
     "Job",
     "Project",
+    "RateLimitBucket",
     "Scan",
     "ScanFinding",
     "User",

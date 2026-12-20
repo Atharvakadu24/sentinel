@@ -8,7 +8,7 @@ from typing import Annotated, NoReturn
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response, status
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.api.deps import AppSettings, CurrentUser, DbSession
+from app.api.deps import AppSettings, CurrentUser, DbSession, require_user_rate_limit
 from app.schemas.github import (
     GitHubInstallationListResponse,
     GitHubInstallationResponse,
@@ -34,7 +34,10 @@ from app.services.github_service import (
     list_user_installations,
 )
 
-router = APIRouter(prefix="/integrations/github", tags=["github"])
+router = APIRouter(
+    prefix="/integrations/github",
+    tags=["github"],
+)
 
 
 def get_github_client(settings: AppSettings) -> Generator[GitHubAppClient, None, None]:
@@ -71,6 +74,7 @@ def _raise_upstream_http(exc: GitHubUpstreamError) -> NoReturn:
     "/install",
     response_model=GitHubInstallUrlResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="Initiate GitHub App installation",
     description="Creates a single-use expiring CSRF state bound to the authenticated user and returns the GitHub App installation URL.",
 )
@@ -109,6 +113,7 @@ def initiate_github_install_endpoint(
     "/callback",
     response_model=GitHubInstallationResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="Complete GitHub App installation callback",
     description="Validates single-use CSRF state and binds the verified GitHub installation to the authenticated user.",
 )
@@ -173,6 +178,7 @@ def github_install_callback_endpoint(
     "/installations",
     response_model=GitHubInstallationListResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="List connected GitHub installations",
     description="Lists GitHub App installations owned by the authenticated user.",
 )
@@ -192,6 +198,7 @@ def list_installations_endpoint(
     "/installations/{installation_id}/repositories",
     response_model=GitHubRepositoryListResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="List repositories accessible to an installation",
     description="Fetches paginated GitHub repositories for an owned active installation and marks those already connected to Sentinel projects.",
 )
@@ -227,6 +234,7 @@ def list_installation_repositories_endpoint(
     "/installations/{installation_id}/repositories/connect",
     response_model=ProjectDetailResponse,
     status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(require_user_rate_limit("session"))],
     summary="Connect GitHub repository to Sentinel project",
     description="Verifies installation ownership and repository access via GitHub API, then creates or reactivates a synced GitHub Project.",
 )

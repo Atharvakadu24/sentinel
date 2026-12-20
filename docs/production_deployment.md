@@ -9,11 +9,17 @@ In `APP_ENV=production`, FastAPI startup (`app.main:lifespan`) and `Settings` en
 - `SCANNER_EXECUTION_MODE` must not be `host_unsafe`.
 - `FRONTEND_ORIGIN` must be set to your HTTPS origin (e.g. `https://sentinel.example.com`) so CORS and CSRF Origin checks work with `Secure`, `HttpOnly`, `SameSite=Lax` cookies.
 
-## 2. TLS & Reverse Proxy
+## 2. TLS, Reverse Proxy & Rate Limiting
 
 Terminate TLS at a reverse proxy (e.g. Nginx, Caddy, or cloud load balancer) forwarding:
 - `/api/*`, `/healthz`, `/readyz`, `/docs`, `/redoc` → FastAPI (`uvicorn app.main:app --host 127.0.0.1 --port 8000`)
 - Static assets (`frontend/dist/`) → CDN or reverse proxy static root with SPA fallback to `index.html`.
+
+Sentinel also enforces PostgreSQL-backed shared inbound HTTP rate limiting across API workers (`rate_limit_buckets`), with `429 Too Many Requests` + `Retry-After` responses:
+- Health probes (`/healthz`, `/readyz`) are exempt.
+- Authentication (`auth`: 20/60s by IP), session mutations and repository connection (`session`: 30/60s by user), scan triggers (`scan`: 20/60s by user), verified GitHub webhooks (`webhook`: 120/60s per verified installation, or by IP when no installation ID is present), and general API calls (`api`: 120/60s by user) have separate configurable limits (`RATE_LIMIT_*`).
+- **Reverse-proxy & TCP loopback requirement:** Forward traffic to FastAPI over TCP (for example `127.0.0.1:8000` with `RATE_LIMIT_TRUSTED_PROXY_CIDRS=127.0.0.1/32`). Do **not** bind FastAPI behind a Unix domain socket when using IP-based rate limiting, as `request.client.host` is empty on Unix sockets. `X-Forwarded-For` is ignored unless the immediate peer IP matches `RATE_LIMIT_TRUSTED_PROXY_CIDRS`.
+- **Volumetric edge protection:** Invalid webhook signatures are rejected (`401`) before touching `rate_limit_buckets`. Enforce coarse volumetric rate limiting at your reverse proxy or API gateway to absorb unauthenticated L4/L7 floods before requests reach FastAPI.
 
 ## 3. Database Migrations, Backup & Recovery
 

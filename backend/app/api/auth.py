@@ -25,7 +25,14 @@ from fastapi import (
 )
 from fastapi.responses import JSONResponse, RedirectResponse
 
-from app.api.deps import AppSettings, CurrentSession, CurrentUser, DbSession
+from app.api.deps import (
+    AppSettings,
+    CurrentSession,
+    CurrentUser,
+    DbSession,
+    require_ip_rate_limit,
+    require_user_rate_limit,
+)
 from app.schemas.user import (
     GitHubAuthSessionResponse,
     GitHubAuthUrlResponse,
@@ -94,6 +101,7 @@ def _set_no_store_headers(resp: Response) -> None:
     "/auth/github/login",
     response_model=GitHubAuthUrlResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_ip_rate_limit("auth"))],
     summary="Initiate GitHub OAuth login",
     description="Creates a single-use expiring OAuth login state and transaction cookie and returns or redirects to the GitHub OAuth authorize URL.",
 )
@@ -164,6 +172,7 @@ def initiate_github_login_endpoint(
     "/auth/github/callback",
     response_model=GitHubAuthSessionResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_ip_rate_limit("auth"))],
     summary="Complete GitHub OAuth login callback",
     description="Validates single-use login state and transaction cookie, verifies GitHub identity via OAuth, and issues a Sentinel UserSession cookie.",
 )
@@ -263,6 +272,7 @@ def github_auth_callback_endpoint(
     "/me",
     response_model=UserResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="Get current user",
     description="Retrieve the authenticated user's profile and tenant identity.",
 )
@@ -277,6 +287,7 @@ def get_current_user_endpoint(
     "/me/preferences",
     response_model=UserPreferencesResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("api"))],
     summary="Get user preferences",
     description="Retrieve persistent UI and workflow preferences for the authenticated user.",
 )
@@ -293,6 +304,7 @@ def get_user_preferences_endpoint(
     "/me/preferences",
     response_model=UserPreferencesResponse,
     status_code=status.HTTP_200_OK,
+    dependencies=[Depends(require_user_rate_limit("session"))],
     summary="Update user preferences",
     description="Partially update persistent UI and workflow preferences for the authenticated user.",
 )
@@ -324,6 +336,7 @@ def update_user_preferences_endpoint(
     "/logout",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(require_user_rate_limit("session"))],
     summary="User logout",
     description="Revoke the authenticated session and clear the session cookie.",
 )
@@ -358,6 +371,7 @@ def logout_endpoint(
     "/logout-all",
     status_code=status.HTTP_204_NO_CONTENT,
     response_class=Response,
+    dependencies=[Depends(require_user_rate_limit("session"))],
     summary="Revoke all user sessions",
     description="Revoke all active sessions for the authenticated user and clear the session cookie.",
 )

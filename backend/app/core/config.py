@@ -6,6 +6,7 @@ using type-safe Pydantic Settings with strict secret masking and production guar
 
 from __future__ import annotations
 
+import ipaddress
 import re
 from functools import lru_cache
 from pathlib import Path
@@ -117,6 +118,20 @@ class Settings(BaseSettings):
     # Observability
     SENTRY_DSN: str | None = None
 
+    # Inbound HTTP Rate Limiting (PostgreSQL-backed shared fixed-window counters)
+    RATE_LIMIT_ENABLED: bool = True
+    RATE_LIMIT_TRUSTED_PROXY_CIDRS: str = ""
+    RATE_LIMIT_AUTH_LIMIT: int = 20
+    RATE_LIMIT_AUTH_WINDOW_SEC: int = 60
+    RATE_LIMIT_SESSION_LIMIT: int = 30
+    RATE_LIMIT_SESSION_WINDOW_SEC: int = 60
+    RATE_LIMIT_SCAN_LIMIT: int = 20
+    RATE_LIMIT_SCAN_WINDOW_SEC: int = 60
+    RATE_LIMIT_WEBHOOK_LIMIT: int = 120
+    RATE_LIMIT_WEBHOOK_WINDOW_SEC: int = 60
+    RATE_LIMIT_API_LIMIT: int = 120
+    RATE_LIMIT_API_WINDOW_SEC: int = 60
+
     # Development-only opt-in guards (Threat T4 / Tenant Isolation)
     # Scan creation requires authenticated sessions; unauthenticated access fails closed
     # by default and can only be enabled explicitly in non-production environments.
@@ -163,6 +178,48 @@ class Settings(BaseSettings):
                 f"than WORKER_JOB_LEASE_SEC ({self.WORKER_JOB_LEASE_SEC})"
             )
         return self
+
+    @model_validator(mode="after")
+    def validate_rate_limit_settings(self) -> Settings:
+        """Validate rate-limit thresholds, windows, and trusted proxy CIDRs."""
+        for field_name in (
+            "RATE_LIMIT_AUTH_LIMIT",
+            "RATE_LIMIT_AUTH_WINDOW_SEC",
+            "RATE_LIMIT_SESSION_LIMIT",
+            "RATE_LIMIT_SESSION_WINDOW_SEC",
+            "RATE_LIMIT_SCAN_LIMIT",
+            "RATE_LIMIT_SCAN_WINDOW_SEC",
+            "RATE_LIMIT_WEBHOOK_LIMIT",
+            "RATE_LIMIT_WEBHOOK_WINDOW_SEC",
+            "RATE_LIMIT_API_LIMIT",
+            "RATE_LIMIT_API_WINDOW_SEC",
+        ):
+            val = getattr(self, field_name)
+            if isinstance(val, bool) or val < 1:
+                raise ValueError(f"{field_name} must be a positive integer (>= 1)")
+
+        self.get_trusted_proxy_networks()
+        return self
+
+    def get_trusted_proxy_networks(
+        self,
+    ) -> tuple[ipaddress.IPv4Network | ipaddress.IPv6Network, ...]:
+        """Parse configured trusted proxy CIDRs; empty string means trust no proxies."""
+        raw = self.RATE_LIMIT_TRUSTED_PROXY_CIDRS.strip()
+        if not raw:
+            return ()
+        networks: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = []
+        for entry in raw.split(","):
+            token = entry.strip()
+            if not token:
+                continue
+            try:
+                networks.append(ipaddress.ip_network(token, strict=False))
+            except ValueError as exc:
+                raise ValueError(
+                    f"Invalid CIDR in RATE_LIMIT_TRUSTED_PROXY_CIDRS: {token!r}"
+                ) from exc
+        return tuple(networks)
 
     @model_validator(mode="after")
     def validate_production_invariants(self) -> Settings:

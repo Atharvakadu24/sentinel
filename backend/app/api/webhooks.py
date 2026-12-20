@@ -14,6 +14,7 @@ from app.services.github_webhook_service import (
     validate_webhook_headers,
     verify_github_webhook_signature,
 )
+from app.services.rate_limit_service import enforce_rate_limit
 
 router = APIRouter(tags=["webhooks"])
 
@@ -107,6 +108,26 @@ async def github_webhook_endpoint(
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Webhook payload must be a JSON object.",
+        )
+
+    installation = parsed_payload.get("installation")
+    inst_id = installation.get("id") if isinstance(installation, dict) else None
+    if isinstance(inst_id, int) and not isinstance(inst_id, bool) and inst_id > 0:
+        enforce_rate_limit(
+            request=request,
+            session=session,
+            settings=settings,
+            category="webhook",
+            scope="installation",
+            identity_override=str(inst_id),
+        )
+    else:
+        enforce_rate_limit(
+            request=request,
+            session=session,
+            settings=settings,
+            category="webhook",
+            scope="ip",
         )
 
     result = process_github_webhook(
