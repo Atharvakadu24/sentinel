@@ -2062,6 +2062,7 @@ class TestGitleaksSecurityHardening:
             SESSION_SECRET="abcdef0123456789abcdef0123456789",
             FINGERPRINT_KEY="fedcba9876543210fedcba9876543210",
             GITLEAKS_PATH=str(trusted_bin),
+            ALLOWED_HOSTS="api.sentinel.example.com",
         )
         monkeypatch.setattr("app.worker.gitleaks.get_settings", lambda: prod_settings)
         monkeypatch.setenv("PATH", str(trusted_bin_dir))

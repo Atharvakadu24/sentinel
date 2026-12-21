@@ -145,6 +145,7 @@ class TestSettings:
             SESSION_SECRET=SecretStr("abcdef0123456789abcdef0123456789"),
             FINGERPRINT_KEY=SecretStr("fedcba9876543210fedcba9876543210"),
             GITLEAKS_PATH=os.path.abspath("/usr/local/bin/gitleaks"),
+            ALLOWED_HOSTS="api.sentinel.example.com",
         )
         assert settings.APP_ENV == "production"
         assert settings.validate_runtime_fingerprint_key() == b"fedcba9876543210fedcba9876543210"
@@ -170,6 +171,7 @@ class TestSettings:
                     SESSION_SECRET=valid_key,
                     FINGERPRINT_KEY=valid_key,
                     GITLEAKS_PATH=bad_path,
+                    ALLOWED_HOSTS="api.sentinel.example.com",
                 )
 
         # Default bare "gitleaks" must also fail in production when not using docker mode
@@ -183,6 +185,7 @@ class TestSettings:
                 SECRET_KEY=valid_key,
                 SESSION_SECRET=valid_key,
                 FINGERPRINT_KEY=valid_key,
+                ALLOWED_HOSTS="api.sentinel.example.com",
             )
 
     def test_production_allows_default_gitleaks_path_in_docker_mode(self) -> None:
@@ -194,6 +197,7 @@ class TestSettings:
             SESSION_SECRET=valid_key,
             FINGERPRINT_KEY=valid_key,
             SCANNER_EXECUTION_MODE="docker",
+            ALLOWED_HOSTS="api.sentinel.example.com",
         )
         assert settings.SCANNER_EXECUTION_MODE == "docker"
         assert settings.GITLEAKS_PATH == "gitleaks"
@@ -318,3 +322,162 @@ class TestSettings:
         )
         assert valid.GITHUB_AUTH_CALLBACK_URL == "https://sentinel.example.com/auth/github/callback"
         assert valid.SESSION_TTL_SEC == 3600
+
+    def test_cors_origin_and_allowed_hosts_production_guards(self) -> None:
+        """Missing, empty, wildcard, and malformed ALLOWED_HOSTS or unsafe CORS fail closed in production."""
+        strong = SecretStr("abcdefghijklmnopqrstuvwxyz0123456789")
+        abs_gitleaks = os.path.abspath("/usr/local/bin/gitleaks")
+
+        # Development and test preserve convenient empty default
+        assert Settings(APP_ENV="development").get_allowed_hosts() == ()
+        assert Settings(APP_ENV="test").get_allowed_hosts() == ()
+
+        with pytest.raises(ValidationError, match="without wildcards"):
+            Settings(FRONTEND_ORIGIN="*")
+
+        with pytest.raises(ValidationError, match="HTTPS origin"):
+            Settings(
+                APP_ENV="production",
+                SECRET_KEY=strong,
+                SESSION_SECRET=strong,
+                FINGERPRINT_KEY=strong,
+                GITLEAKS_PATH=abs_gitleaks,
+                ALLOWED_HOSTS="api.sentinel.example.com",
+                FRONTEND_ORIGIN="http://sentinel.example.com",
+            )
+
+        # Missing, empty, or whitespace-only ALLOWED_HOSTS rejected in production
+        for empty_hosts in (None, "", "   "):
+            kwargs = {
+                "APP_ENV": "production",
+                "SECRET_KEY": strong,
+                "SESSION_SECRET": strong,
+                "FINGERPRINT_KEY": strong,
+                "GITLEAKS_PATH": abs_gitleaks,
+            }
+            if empty_hosts is not None:
+                kwargs["ALLOWED_HOSTS"] = empty_hosts
+            with pytest.raises(
+                ValidationError,
+                match="ALLOWED_HOSTS must contain at least one explicit hostname in production",
+            ):
+                Settings(**kwargs)  # type: ignore[arg-type]
+
+        # Wildcard and malformed host entries rejected
+        for bad_hosts in (
+            "*",
+            "*.sentinel.example.com",
+            "api.sentinel.example.com,",
+            "https://sentinel.example.com",
+            "sentinel.example.com/api",
+            "sentinel.example.com:8000",
+            "user@sentinel.example.com",
+            "-bad.example.com",
+            "bad..example.com",
+        ):
+            with pytest.raises(ValidationError, match="ALLOWED_HOSTS"):
+                Settings(
+                    APP_ENV="production",
+                    SECRET_KEY=strong,
+                    SESSION_SECRET=strong,
+                    FINGERPRINT_KEY=strong,
+                    GITLEAKS_PATH=abs_gitleaks,
+                    ALLOWED_HOSTS=bad_hosts,
+                )
+
+        # Default dev FRONTEND_ORIGIN is excluded from production CORS allowlist
+        prod_default_origin = Settings(
+            APP_ENV="production",
+            SECRET_KEY=strong,
+            SESSION_SECRET=strong,
+            FINGERPRINT_KEY=strong,
+            GITLEAKS_PATH=abs_gitleaks,
+            ALLOWED_HOSTS="api.sentinel.example.com",
+        )
+        assert prod_default_origin.get_cors_allowed_origins() == []
+
+        prod_valid = Settings(
+            APP_ENV="production",
+            SECRET_KEY=strong,
+            SESSION_SECRET=strong,
+            FINGERPRINT_KEY=strong,
+            GITLEAKS_PATH=abs_gitleaks,
+            FRONTEND_ORIGIN="https://sentinel.example.com/",
+            ALLOWED_HOSTS="Sentinel.Example.com, API.Sentinel.Example.com, 127.0.0.1",
+        )
+        assert prod_valid.get_cors_allowed_origins() == ["https://sentinel.example.com"]
+        assert prod_valid.get_allowed_hosts() == (
+            "sentinel.example.com",
+            "api.sentinel.example.com",
+            "127.0.0.1",
+        )
+
+    def test_production_ai_enabled_requires_non_placeholder_key(self) -> None:
+        """AI_ENABLED=true in production fails closed if provider key is missing or placeholder."""
+        strong = SecretStr("abcdefghijklmnopqrstuvwxyz0123456789")
+        abs_gitleaks = os.path.abspath("/usr/local/bin/gitleaks")
+
+        with pytest.raises(ValidationError, match="LLM_PROVIDER='anthropic' is required"):
+            Settings(
+                APP_ENV="production",
+                SECRET_KEY=strong,
+                SESSION_SECRET=strong,
+                FINGERPRINT_KEY=strong,
+                GITLEAKS_PATH=abs_gitleaks,
+                ALLOWED_HOSTS="api.sentinel.example.com",
+                AI_ENABLED=True,
+                LLM_PROVIDER="anthropic",
+                ANTHROPIC_API_KEY=None,
+            )
+
+        with pytest.raises(ValidationError, match="placeholder"):
+            Settings(
+                APP_ENV="production",
+                SECRET_KEY=strong,
+                SESSION_SECRET=strong,
+                FINGERPRINT_KEY=strong,
+                GITLEAKS_PATH=abs_gitleaks,
+                ALLOWED_HOSTS="api.sentinel.example.com",
+                AI_ENABLED=True,
+                LLM_PROVIDER="gemini",
+                GEMINI_API_KEY=SecretStr("your-gemini-api-key-placeholder-value"),
+            )
+
+    def test_api_docs_disabled_and_trusted_host_enforced_in_production(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """/docs, /redoc, and /openapi.json are 404 in production and 200 in development."""
+        from fastapi.testclient import TestClient
+
+        from app.core.config import get_settings
+        from app.main import create_app
+
+        strong = SecretStr("abcdefghijklmnopqrstuvwxyz0123456789")
+        prod_settings = Settings(
+            APP_ENV="production",
+            SECRET_KEY=strong,
+            SESSION_SECRET=strong,
+            FINGERPRINT_KEY=strong,
+            GITLEAKS_PATH=os.path.abspath("/usr/local/bin/gitleaks"),
+            FRONTEND_ORIGIN="https://sentinel.example.com",
+            ALLOWED_HOSTS="api.sentinel.example.com",
+        )
+        monkeypatch.setattr("app.main.get_settings", lambda: prod_settings)
+        get_settings.cache_clear()
+
+        prod_app = create_app()
+        with TestClient(prod_app, base_url="https://api.sentinel.example.com") as client:
+            assert client.get("/healthz").status_code == 200
+            assert client.get("/docs").status_code == 404
+            assert client.get("/redoc").status_code == 404
+            assert client.get("/openapi.json").status_code == 404
+            # Untrusted Host header is rejected by TrustedHostMiddleware
+            assert client.get("/healthz", headers={"Host": "evil.example.com"}).status_code == 400
+
+        dev_settings = Settings(APP_ENV="development")
+        monkeypatch.setattr("app.main.get_settings", lambda: dev_settings)
+        dev_app = create_app()
+        with TestClient(dev_app) as dev_client:
+            assert dev_client.get("/docs").status_code == 200
+            assert dev_client.get("/redoc").status_code == 200
+            assert dev_client.get("/openapi.json").status_code == 200

@@ -21,6 +21,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from app.api.auth import router as auth_router
 from app.api.dashboard import router as dashboard_router
@@ -85,19 +86,18 @@ def create_app() -> FastAPI:
     """Construct and configure the FastAPI application instance."""
     settings = get_settings()
 
+    expose_docs = settings.APP_ENV != "production"
     application = FastAPI(
         title="Sentinel API",
         version="0.1.0",
         description="Sentinel — AI-Powered Code Review & Security Platform Backend",
-        docs_url="/docs",
-        redoc_url="/redoc",
+        docs_url="/docs" if expose_docs else None,
+        redoc_url="/redoc" if expose_docs else None,
+        openapi_url="/openapi.json" if expose_docs else None,
         lifespan=lifespan,
     )
 
-    allowed_origins: list[str] = []
-    frontend_origin = settings.FRONTEND_ORIGIN.strip().rstrip("/")
-    if frontend_origin:
-        allowed_origins.append(frontend_origin)
+    allowed_origins = settings.get_cors_allowed_origins()
 
     application.add_middleware(
         CORSMiddleware,
@@ -107,6 +107,10 @@ def create_app() -> FastAPI:
         allow_headers=["Authorization", "Content-Type", "X-Request-ID"],
         expose_headers=["X-Request-ID"],
     )
+
+    allowed_hosts = list(settings.get_allowed_hosts())
+    if allowed_hosts:
+        application.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts)
 
     @application.middleware("http")
     async def request_context_middleware(

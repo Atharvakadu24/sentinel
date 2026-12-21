@@ -237,6 +237,7 @@ def test_github_config_validation_and_secret_masking(github_test_pem: str) -> No
         SESSION_SECRET=strong,
         FINGERPRINT_KEY=strong,
         GITLEAKS_PATH=abs_gitleaks,
+        ALLOWED_HOSTS="api.sentinel.example.com",
     )
     assert prod_unconfigured.is_github_configured() is False
 
@@ -249,6 +250,7 @@ def test_github_config_validation_and_secret_masking(github_test_pem: str) -> No
             SESSION_SECRET=strong,
             FINGERPRINT_KEY=strong,
             GITLEAKS_PATH=abs_gitleaks,
+            ALLOWED_HOSTS="api.sentinel.example.com",
             GITHUB_APP_ID=12345,
         )
 
@@ -260,6 +262,7 @@ def test_github_config_validation_and_secret_masking(github_test_pem: str) -> No
             SESSION_SECRET=strong,
             FINGERPRINT_KEY=strong,
             GITLEAKS_PATH=abs_gitleaks,
+            ALLOWED_HOSTS="api.sentinel.example.com",
             GITHUB_WEBHOOK_SECRET=SecretStr("short_weak_secret"),
         )
 
@@ -271,6 +274,7 @@ def test_github_config_validation_and_secret_masking(github_test_pem: str) -> No
         SESSION_SECRET=strong,
         FINGERPRINT_KEY=strong,
         GITLEAKS_PATH=abs_gitleaks,
+        ALLOWED_HOSTS="api.sentinel.example.com",
         GITHUB_APP_ID=12345,
         GITHUB_WEBHOOK_SECRET=strong,
         GITHUB_APP_PRIVATE_KEY=SecretStr(github_test_pem),
@@ -1192,6 +1196,7 @@ def test_github_config_rejects_corrupt_key_and_readiness_reports_partial(
             SESSION_SECRET=strong,
             FINGERPRINT_KEY=strong,
             GITLEAKS_PATH=abs_gitleaks,
+            ALLOWED_HOSTS="api.sentinel.example.com",
             GITHUB_APP_ID=12345,
             GITHUB_APP_SLUG="sentinel-bot",
             GITHUB_WEBHOOK_SECRET=SecretStr("webhook_test_secret_with_sufficient_entropy_1234"),

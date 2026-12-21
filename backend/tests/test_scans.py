@@ -244,6 +244,7 @@ def production_client(
             FINGERPRINT_KEY=valid_key,
             ENABLE_DEV_UNAUTHENTICATED_SCANS=False,
             GITLEAKS_PATH=os.path.abspath("/usr/local/bin/gitleaks"),
+            ALLOWED_HOSTS="api.sentinel.example.com",
         )
 
     app.dependency_overrides[get_db_session] = override_get_db_session

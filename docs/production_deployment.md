@@ -7,12 +7,15 @@ In `APP_ENV=production`, FastAPI startup (`app.main:lifespan`) and `Settings` en
 - `AI_DEBUG_LOG=false` (startup fails if `true`).
 - `ENABLE_DEV_UNAUTHENTICATED_SCANS=false`.
 - `SCANNER_EXECUTION_MODE` must not be `host_unsafe`.
-- `FRONTEND_ORIGIN` must be set to your HTTPS origin (e.g. `https://sentinel.example.com`) so CORS and CSRF Origin checks work with `Secure`, `HttpOnly`, `SameSite=Lax` cookies.
+- `FRONTEND_ORIGIN` must be set to your HTTPS origin (e.g. `https://sentinel.example.com`) so CORS and CSRF Origin checks work with `Secure`, `HttpOnly`, `SameSite=Lax` cookies. Wildcards (`*`) and `http://` origins are rejected in production.
+- `ALLOWED_HOSTS` should be set to your comma-separated production hostnames (e.g. `sentinel.example.com,api.sentinel.example.com`) to enforce `TrustedHostMiddleware`; wildcard `*` is rejected in production.
+- `AI_ENABLED=true` in production requires a valid, non-placeholder API key for the configured `LLM_PROVIDER`.
+- Swagger UI (`/docs`), ReDoc (`/redoc`), and `/openapi.json` are automatically disabled (`404`) when `APP_ENV=production`.
 
 ## 2. TLS, Reverse Proxy & Rate Limiting
 
 Terminate TLS at a reverse proxy (e.g. Nginx, Caddy, or cloud load balancer) forwarding:
-- `/api/*`, `/healthz`, `/readyz`, `/docs`, `/redoc` → FastAPI (`uvicorn app.main:app --host 127.0.0.1 --port 8000`)
+- `/api/*`, `/healthz`, `/readyz` → FastAPI (`uvicorn app.main:app --host 127.0.0.1 --port 8000`) (`/docs` and `/redoc` are only active in `development`/`test`).
 - Static assets (`frontend/dist/`) → CDN or reverse proxy static root with SPA fallback to `index.html`.
 
 Sentinel also enforces PostgreSQL-backed shared inbound HTTP rate limiting across API workers (`rate_limit_buckets`), with `429 Too Many Requests` + `Retry-After` responses:

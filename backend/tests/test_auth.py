@@ -492,6 +492,7 @@ def _make_oauth_settings(
             SESSION_SECRET=strong,
             FINGERPRINT_KEY=strong,
             GITLEAKS_PATH=os.path.abspath("/usr/local/bin/gitleaks"),
+            ALLOWED_HOSTS="api.sentinel.example.com",
             GITHUB_APP_ID=999001 if configured else None,
             GITHUB_WEBHOOK_SECRET=(
                 SecretStr("webhook_prod_secret_with_sufficient_entropy_1234")

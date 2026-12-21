@@ -35,6 +35,7 @@ class Settings(BaseSettings):
     API_HOST: str = "0.0.0.0"
     PORT: int = 8000
     FRONTEND_ORIGIN: str = "http://localhost:5173"
+    ALLOWED_HOSTS: str = ""
     LOG_LEVEL: str = "INFO"
     LOG_FORMAT: str = "json"
 
@@ -199,7 +200,51 @@ class Settings(BaseSettings):
                 raise ValueError(f"{field_name} must be a positive integer (>= 1)")
 
         self.get_trusted_proxy_networks()
+        self.get_allowed_hosts()
+        if self.FRONTEND_ORIGIN.strip():
+            validate_cors_origin(self.FRONTEND_ORIGIN, require_https=False)
         return self
+
+    def get_allowed_hosts(self) -> tuple[str, ...]:
+        """Parse and validate configured ALLOWED_HOSTS entries (empty disables TrustedHostMiddleware)."""
+        raw = self.ALLOWED_HOSTS.strip()
+        if not raw:
+            return ()
+        hosts: list[str] = []
+        for entry in raw.split(","):
+            token = entry.strip()
+            if not token:
+                raise ValueError("ALLOWED_HOSTS must not contain empty entries")
+            if (
+                "*" in token
+                or "://" in token
+                or "/" in token
+                or "?" in token
+                or "#" in token
+                or "@" in token
+                or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in token)
+            ):
+                raise ValueError(f"Invalid host entry in ALLOWED_HOSTS: {token!r}")
+            try:
+                ip_obj = ipaddress.ip_address(token)
+                hosts.append(str(ip_obj))
+                continue
+            except ValueError:
+                pass
+            if ":" in token or len(token) > 253 or not _RE_HOSTNAME.fullmatch(token):
+                raise ValueError(f"Invalid host entry in ALLOWED_HOSTS: {token!r}")
+            hosts.append(token.lower())
+        return tuple(hosts)
+
+    def get_cors_allowed_origins(self) -> list[str]:
+        """Return safe CORS origins (fail closed for non-HTTPS origins in production)."""
+        raw = self.FRONTEND_ORIGIN.strip().rstrip("/")
+        if not raw:
+            return []
+        normalized = validate_cors_origin(raw, require_https=False)
+        if self.APP_ENV == "production" and not normalized.startswith("https://"):
+            return []
+        return [normalized]
 
     def get_trusted_proxy_networks(
         self,
@@ -252,6 +297,30 @@ class Settings(BaseSettings):
                 raise ValueError(
                     "Production startup failure: SCANNER_EXECUTION_MODE='host_unsafe' is prohibited in production"
                 )
+
+            # 4c. Fail-closed: FRONTEND_ORIGIN must be HTTPS without wildcard if configured
+            if "FRONTEND_ORIGIN" in self.model_fields_set:
+                validate_cors_origin(self.FRONTEND_ORIGIN, require_https=True)
+
+            # 4d. Fail-closed: ALLOWED_HOSTS must contain at least one explicit hostname in production
+            allowed_hosts = self.get_allowed_hosts()
+            if not allowed_hosts:
+                raise ValueError(
+                    "Production startup failure: ALLOWED_HOSTS must contain at least one explicit hostname in production"
+                )
+
+            # 4e. Fail-closed: AI_ENABLED=True requires a non-placeholder API key for LLM_PROVIDER
+            if self.AI_ENABLED:
+                api_key = (
+                    self.ANTHROPIC_API_KEY
+                    if self.LLM_PROVIDER == "anthropic"
+                    else self.GEMINI_API_KEY
+                )
+                if api_key is None:
+                    raise ValueError(
+                        f"Production startup failure: API key for LLM_PROVIDER='{self.LLM_PROVIDER}' is required when AI_ENABLED=true"
+                    )
+                _validate_production_secret(f"{self.LLM_PROVIDER.upper()}_API_KEY", api_key)
 
             # 5. In non-Docker modes, production must pin GITLEAKS_PATH to an explicit absolute path.
             # In docker mode, Gitleaks executes inside the pinned scanner container image, not on the host.
@@ -522,6 +591,44 @@ def validate_github_base_url(raw_url: str, *, name: str, require_https: bool = F
 
 
 _RE_GITHUB_SLUG = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*$")
+_RE_HOSTNAME = re.compile(
+    r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
+    r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*$"
+)
+
+
+def validate_cors_origin(raw_origin: str, *, require_https: bool = False) -> str:
+    """Validate FRONTEND_ORIGIN as an explicit scheme://host[:port] origin without wildcards."""
+    cleaned = raw_origin.strip().rstrip("/")
+    if not cleaned:
+        raise ValueError("FRONTEND_ORIGIN cannot be empty when explicitly configured")
+    if "*" in cleaned or any(ch.isspace() or ord(ch) < 0x20 or ord(ch) == 0x7F for ch in cleaned):
+        raise ValueError(
+            "FRONTEND_ORIGIN must be an explicit origin without wildcards or whitespace"
+        )
+
+    parsed = urlparse(cleaned)
+    try:
+        _ = parsed.port
+    except ValueError as exc:
+        raise ValueError("FRONTEND_ORIGIN contains an invalid port") from exc
+
+    allowed_schemes = {"https"} if require_https else {"https", "http"}
+    if (
+        parsed.scheme.lower() not in allowed_schemes
+        or not parsed.netloc
+        or not parsed.hostname
+        or parsed.username is not None
+        or parsed.password is not None
+        or (parsed.path and parsed.path != "/")
+        or parsed.query
+        or parsed.fragment
+    ):
+        scheme_label = "an HTTPS" if require_https else "a valid HTTP(S)"
+        raise ValueError(
+            f"FRONTEND_ORIGIN must be {scheme_label} origin without path, query, fragment, or credentials"
+        )
+    return f"{parsed.scheme.lower()}://{parsed.netloc.lower()}"
 
 
 _KNOWN_SECRET_PLACEHOLDERS: tuple[str, ...] = (
